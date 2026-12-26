@@ -81,8 +81,12 @@ route. It boots through railties' initializers. What railties needs that a scrip
 - **Mixins given as the app starts** are compiled in: `X.include M` in a hook X runs (or a hook within it), and
   `X.singleton_class.prepend(M)` in `config.to_prepare`. Active Job's `enqueue_after_transaction_commit` is given so.
 - **A setting given a short name** (`options = app.config.action_text; options.editor = :x`) in an initializer, a hook or
-  `configure` is changed itself: the compiler reads the name as the setting (`Lower.config_names`). Elsewhere it's a
-  copy, as any value is.
+  `configure` is changed itself: the compiler reads the name as the setting (`Lower.config_names`), also in an
+  initializer that stands under an `if`. Elsewhere it's a copy, as any value is.
+- **`isolate_namespace`** gives an engine's module its `table_name_prefix` and the rest, and `main_app` or a mounted
+  engine's name answers in controllers and views (`railtie_responses.rb`).
+- **Classes only a string names** are loaded: `class_name: "ActiveStorage::VariantRecord"`, and the Action Cable
+  adapter `config/cable.yml` has for the environment the program is compiled in.
 - **Objects Rails shares are holders**: an application's `paths`, the collector `respond_to` and `mail` give their
   block, a mailer, as controllers and views are (`views_mime_types.rb`, `mailer_basics.rb`).
 - **Action Mailer** builds, renders and delivers mail. A delivery method of your own (`add_delivery_method :x`) needs
@@ -342,7 +346,8 @@ translation follows Erubi as Rails sets it up, so pages are byte for byte what C
 Output is iodata, as in Phoenix. Template text and `<%= %>` values go straight to the output
 buffer through natives, and the buffer's content is a nested list that is joined once.
 `ActionView::OutputBuffer` is one object however many copies refer to it (`RuBEAM::Holder`), so
-`capture`, `content_for` and `with_output_buffer` swap and restore it as in Rails. Views are
+`capture`, `content_for` and `with_output_buffer` swap and restore it as in Rails. What `content_for` gives is in one
+holder (`shims/patches/action_view/flows.after.rb`), shared by the page, its partials and the layout. Views are
 holders too: an `@title` set in a template is seen by the layout.
 
 Rails compiles a template once per set of local names. Here there's one method: a bare name the

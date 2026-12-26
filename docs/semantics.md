@@ -63,6 +63,11 @@ In `User.first.post.touch`, where `touch` changes the post, the post goes back t
 What the chain starts with is evaluated once and kept for that (`Compiler.hold_receiver`). It's read
 again only when the call's own block or arguments change the variable it starts from.
 
+An element read by index, `first` or `last` is part of such a chain: `@parts[i].body << s` and `rows.last.cells << c`
+change the element in its array or hash (`test/fixtures/element_readers_write_back.rb`). The key must be a variable, a
+literal or a plain call on one. What `first` gives of a class or a relation (`User.first.post.touch`) is a row, which
+nothing keeps, so the change stays in the row.
+
 Arguments run before the call takes its receiver, when they change it: in `via(name)`, with `def name = @name ||= …`,
 `via` sees the `@name` just set, and `s + s.slice!(0)` adds to what's left of `s` (`test/fixtures/arg_order.rb`).
 Likewise for an argument that a later one changes: `list(io, io.next)` gives `list` the `io` that `next` left, as in

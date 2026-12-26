@@ -114,5 +114,13 @@ and `Nokogiri::HTML5` (gumbo's spec parser). So `Rails::HTML5`'s sanitizers have
 sanitizing with them raises: Rails picks `Rails::HTML4`'s here (`best_supported_vendor`), which give CRuby's output
 (`test/rails/views_sanitize.rb`).
 
+An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy:
+`Store.instance.write(:a, 1)` changes the copy, and **nothing says so**, while `Store::INSTANCE.write(:a, 1)` changes
+the constant. Make such a class a holder (`include RuBEAM::Holder`), or keep its state in class-level variables.
+
+Array's `-` and `|` don't see that an instance of a String subclass (a `SafeBuffer`) equals the plain String.
+`send(name)` with a name known only at run time doesn't find a method defined at the top level of the main file
+(`NoMethodError`). `helper do … end` with methods in the block doesn't compile.
+
 `author.posts` is an `ActiveRecord::AssociationRelation` where Rails makes a per-model subclass
 (`Post::ActiveRecord_AssociationRelation`), as every relation class is (see `DelegateCache`).
