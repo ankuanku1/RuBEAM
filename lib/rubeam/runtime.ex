@@ -1580,6 +1580,10 @@ defmodule RuBEAM.Runtime do
       RuBEAM.Holder.key?(outer.ivars, iv) ->
         {nil, RuBEAM.Holder.put(outer, iv, new), :mutated}
 
+      # `relation.first.name << s`: a row, which the relation doesn't keep
+      r in ["first", "last"] ->
+        {nil, outer, :same}
+
       # a reader method_missing answers (Rails::Railtie::Configuration's
       # `config.action_dispatch`): back through the writer it answers too.
       # (Not a builtin every object has, which method_missing never sees:
@@ -1604,6 +1608,12 @@ defmodule RuBEAM.Runtime do
 
   # class-level state (class_attribute, singleton readers): through the
   # class's writer; the class value itself doesn't change
+  # `rows.last.cells << c`
+  def write_through(_env, [_ | _] = outer, r, new, _kind, _m) when r in ["first", "last"] do
+    i = if r == "first", do: 0, else: -1
+    if Enum.at(outer, i) === new, do: {nil, outer, :same}, else: {nil, List.replace_at(outer, i, new), :mutated}
+  end
+
   def write_through(env, {:class, c} = outer, r, new, kind, m) do
     cond do
       # unchanged (a method guessed mutating by its name): a writer of its own
@@ -1629,7 +1639,8 @@ defmodule RuBEAM.Runtime do
         if :persistent_term.get({:rubeam_civar, env.program.main, c, iv}, :__rubeam_undef__) !== new, do: set_civar(env.program.main, outer, iv, new)
         {nil, outer, :same}
 
-      kind == :maybe ->
+      # (`User.first.post.touch`: a row)
+      kind == :maybe or r in ["first", "last"] ->
         {nil, outer, :same}
 
       true ->

@@ -8278,7 +8278,11 @@ defmodule RuBEAM.Compiler do
 
   defp index_through_reader?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => "call_node"} = rr,
                                "arguments" => %{"arguments" => [key]}}),
-       do: RuBEAM.Mutation.plain_key?(key) and through_reader?(rr) and not RuBEAM.Mutation.fresh_value?(rr)
+       do: RuBEAM.Mutation.plain_key?(key) and (through_reader?(rr) or index_through_reader?(rr)) and not RuBEAM.Mutation.fresh_value?(rr)
+
+  defp index_through_reader?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => t}, "arguments" => %{"arguments" => [key]}})
+       when t in ["local_variable_read_node", "instance_variable_read_node"],
+       do: RuBEAM.Mutation.plain_key?(key)
 
   defp index_through_reader?(_), do: false
 

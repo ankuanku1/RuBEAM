@@ -34,6 +34,10 @@ strict raises: Nokogiri::XML::SyntaxError
 "Products"
 "Apple"
 "Banana"
+["ul"]
+0
+0
+3
 "Total items: 3Thanks!"
 ["Apple", "Cherry"]
 ["Apple", "Banana", "Cherry"]

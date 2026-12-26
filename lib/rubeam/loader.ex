@@ -910,7 +910,7 @@ defmodule RuBEAM.Loader do
       {:engine, dirs, _} ->
         rels = for {_, rel} <- dir_files(Enum.filter(dirs, &(Path.basename(elem(&1, 0)) == "helpers"))), String.ends_with?(rel, "_helper"), do: rel
         name = n["constant_path"] |> RuBEAM.Compiler.Namespaces.path_name() |> String.split("::") |> List.last()
-        named_helpers(n, name, rels)
+        n |> hooks_in_loops() |> named_helpers(name, rels)
 
       _ ->
         n
@@ -921,6 +921,10 @@ defmodule RuBEAM.Loader do
     do: %{n | "body" => %{b | "body" => Enum.map(stmts, &engine_helpers/1)}}
 
   defp engine_helpers(n), do: n
+
+  defp hooks_in_loops(%{"type" => "statements_node", "body" => stmts} = b), do: %{b | "body" => stmts |> Enum.flat_map(&RuBEAM.Lower.each_hook/1) |> Enum.map(&hooks_in_loops/1)}
+  defp hooks_in_loops(%{} = n), do: Map.new(n, fn {k, v} -> {k, hooks_in_loops(v)} end)
+  defp hooks_in_loops(n), do: n
 
   defp named_helpers(%{"type" => "call_node", "receiver" => nil, "name" => "helper", "arguments" => %{"arguments" => args} = as} = c, engine, rels) do
     args =

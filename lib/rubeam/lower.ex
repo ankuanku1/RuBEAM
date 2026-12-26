@@ -433,7 +433,9 @@ defmodule RuBEAM.Lower do
   defp take_hooks(%{"type" => "call_node", "receiver" => on, "name" => name, "block" => %{"type" => "block_node", "body" => %{"body" => stmts} = b} = blk} = n, path, sites)
        when (name == "initializer" and on == nil) or (name == "after_initialize" and :erlang.map_get("name", on) == "config") do
     {stmts, found} =
-      Enum.map_reduce(stmts, [], fn
+      stmts
+      |> Enum.flat_map(&each_hook/1)
+      |> Enum.map_reduce([], fn
         %{"type" => "call_node", "name" => "on_load", "block" => %{"parameters" => ps, "body" => %{"body" => body} = b} = blk} = st, acc ->
           {st, body, acc} = take_sent(st, body |> Enum.flat_map(&settled/1), path, sites, acc)
           {mixins, rest} = Enum.split_with(body, &named_mixin?/1)
@@ -497,6 +499,20 @@ defmodule RuBEAM.Lower do
   end
 
   defp take_hooks(n, _, _), do: {n, []}
+
+  # `%i[action_controller_base action_mailer].each { |base| ActiveSupport.on_load(base) { … } }`:
+  # each hook's own block (the views' helpers are found before this pass:
+  # RuBEAM.Loader asks too, for an engine)
+  @doc false
+  def each_hook(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "array_node", "elements" => [_ | _] = els},
+                   "block" => %{"type" => "block_node", "parameters" => ps, "body" => %{"body" => [%{"type" => "call_node", "name" => "on_load"}]} = body}} = n) do
+    case block_param_names(ps) do
+      [var] -> if Enum.all?(els, &(&1["type"] == "symbol_node")), do: unroll(els, var, body), else: [n]
+      _ -> [n]
+    end
+  end
+
+  def each_hook(st), do: [st]
 
   # `if defined?(ActiveJob) … end` in a hook (Turbo's, for its models' module): the
   # program has that class or module, so what's within always runs
