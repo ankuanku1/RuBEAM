@@ -1,0 +1,16 @@
+true Hello you!
+<form action="/notes" accept-charset="UTF-8" data-remote="true" method="post"><input type="hidden" name="utf8" value="&#x2713;" autocomplete="off" /><input type="hidden" name="authenticity_token" value="TOKEN" autocomplete="off" /><input type="text" name="title" /></form>
+<form class="button_to" action="/notes/1" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="delete" autocomplete="off" /><input type="hidden" name="authenticity_token" value="TOKEN" autocomplete="off" /><input type="submit" value="Delete" /></form>
+<meta name="csrf-param" content="authenticity_token" />
+<meta name="csrf-token" content="TOKEN" />
+nil false
+<form action="/search" accept-charset="UTF-8" data-remote="true" method="get"><input type="hidden" name="utf8" value="&#x2713;" autocomplete="off" /></form>
+false Hello you!
+<form action="/notes" accept-charset="UTF-8" data-remote="true" method="post"><input type="hidden" name="utf8" value="&#x2713;" autocomplete="off" /><input type="hidden" name="authenticity_token" value="TOKEN" autocomplete="off" /><input type="text" name="title" /></form>
+<form class="button_to" action="/notes/1" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="delete" autocomplete="off" /><input type="hidden" name="authenticity_token" value="TOKEN" autocomplete="off" /><input type="submit" value="Delete" /></form>
+<meta name="csrf-param" content="authenticity_token" />
+<meta name="csrf-token" content="TOKEN" />
+nil false
+<form action="/search" accept-charset="UTF-8" data-remote="true" method="get"><input type="hidden" name="utf8" value="&#x2713;" autocomplete="off" /></form>
+<form action="/notes" accept-charset="UTF-8" data-remote="true" method="post"><input type="hidden" name="utf8" value="&#x2713;" autocomplete="off" /></form> nil
+<form action="/x" accept-charset="UTF-8" data-remote="true" method="post"><input type="hidden" name="utf8" value="&#x2713;" autocomplete="off" /></form>

@@ -702,9 +702,17 @@ defmodule RuBEAM.Loader do
   # which can't be seen from here: `AddJob.perform_later` reads
   # ActiveJob::Arguments, which a line further down names. (Every one, not only
   # the first, which may come before the autoloads are declared: load_deps takes
-  # those declared above the statement, and not loaded yet)
+  # those declared above the statement, and not loaded yet.) One that runs a
+  # class of the program (`NotesController.action(:index).call(env)`) may need
+  # whatever library they name: ActionView, rendering
   defp main_uses(stmts) do
-    uses = for {:uses, u, j} <- statement_uses(stmts, 0), do: {u, j, own_statement?(Enum.at(stmts, j))}
+    own = for %{"type" => t, "name" => n} = st when t in ["class_node", "module_node"] <- stmts, own_statement?(st), into: MapSet.new(), do: n
+
+    uses =
+      for {:uses, u, j} <- statement_uses(stmts, 0), st = Enum.at(stmts, j) do
+        runs? = st["type"] not in ["class_node", "module_node", "def_node"] and Enum.any?(Map.keys(u), &(&1 in own))
+        {u, j, own_statement?(st) and if(runs?, do: :runs, else: true)}
+      end
 
     # (from the end: what the statements after this one name)
     {all, _} =
@@ -712,6 +720,7 @@ defmodule RuBEAM.Loader do
       |> Enum.reverse()
       |> Enum.map_reduce(%{}, fn
         {u, j, false}, later -> {{:uses, u, j}, later}
+        {u, j, :runs}, later -> {{:uses, merge_uses(u, later), j}, merge_uses(u, later)}
         {u, j, true}, later -> {{:uses, merge_uses(u, of_roots(later, roots(u))), j}, merge_uses(u, later)}
       end)
 

@@ -1,0 +1,31 @@
+#<MatchData "b" 1:"b">
+#<MatchData "b">
+#<MatchData "b" 1:"b" 2:nil>
+#<MatchData "b" n:"b" m:nil>
+#<MatchData "b" 1:"b">
+["b", "b", nil, nil]
+["b", nil, nil]
+4
+["b", nil]
+nil
+nil
+{}
+[["b", nil]]
+["a", "a", nil]
+["b", nil, "b"]
+["b", "b", nil]
+["b", "b", nil]
+{"n" => "b", "m" => nil}
+["a", "1", "b"]
+["a", "1", "b"]
+"a[1]b"
+["a", "1", "b"]
+nil
+0
+nil
+["k", "v", nil]
+["k", "v", nil]
+"v"
+"[\"b\", nil] [nil, \"c\"]"
+["a", "a", nil]
+["z", "a"]

@@ -769,7 +769,8 @@ defmodule RuBEAM.Compiler do
     kind = if m == "attr_reader", do: :reader, else: :accessor
     all = if kind == :accessor, do: names ++ Enum.map(names, &(&1 <> "=")), else: names
     vis = if n["__private"], do: Map.merge(info.vis, Map.new(all, &{&1, n["__private"]})), else: Map.drop(info.vis, all)
-    %{info | attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
+    # (in place of a method of that name: an included module's, or one written before)
+    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)
@@ -1944,6 +1945,9 @@ defmodule RuBEAM.Compiler do
     body =
       if may_match?(d["body"]) and not (mctx.quiet and leaves_match?(d["body"], mctx) == false) do
         saved = tmp()
+        # (one that asks has none until it matches: `if Regexp.last_match` in
+        # ActionView's Tags::Base isn't about its caller's)
+        body = if mctx.quiet, do: body, else: block([quote(do: RuBEAM.Regexp.restore(nil)), body])
 
         quote do
           unquote(saved) = RuBEAM.Regexp.last()

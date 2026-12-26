@@ -665,6 +665,15 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp defs_of(body), do: for(%{"type" => "def_node", "receiver" => nil} = d <- body, do: d)
 
+  defp attr_names(body) do
+    for %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => args}} when k in ~w(attr_reader attr_writer attr_accessor) <- body,
+        a <- args,
+        n = a["unescaped"] || a["value"],
+        is_binary(n),
+        name <- if(k == "attr_reader", do: [n], else: if(k == "attr_writer", do: [n <> "="], else: [n, n <> "="])),
+        do: name
+  end
+
   defp mixins(nodes) do
     supers =
       for %{"type" => "class_node", "name" => n} = c when not is_map_key(c, "__module") <- nodes, reduce: %{} do
@@ -743,7 +752,8 @@ defmodule RuBEAM.Compiler.Namespaces do
         Map.merge(%{c | "body" => %{b | "body" => body ++ added}}, %{"__includes" => mod_includes, "__extends" => Enum.uniq(extends)})
 
       %{"type" => "class_node", "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
-        own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
+        # (its readers and writers too: they come before a module's method)
+        own = MapSet.new(for(%{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n) ++ attr_names(body))
 
         # an own method calling `super` into an included module's version of it:
         # that version is kept as __super_<name>, and the super calls go there

@@ -30,7 +30,7 @@ module ActionController
       set_response!(response)
       process(name)
       request.commit_flash
-      request.commit_csrf_token if request.has_header?("action_controller.csrf_token") && request.session.enabled?
+      request.commit_csrf_token if request.has_header?("action_controller.csrf_token") && (!(session = request.session).respond_to?(:enabled?) || session.enabled?)
       to_a
     end
   end
