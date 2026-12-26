@@ -31,3 +31,15 @@ module ActionDispatch
     alias :request_parameters :POST
   end
 end
+
+# RuBEAM: `env` is a value, so what a controller puts in its request isn't in the
+# `env` of the middlewares around it. One that reads something there after the
+# call puts one of these in `env` first, and has the controller's from it.
+require "rubeam/holder"
+
+module ActionDispatch
+  class LeftEnv # :nodoc:
+    include RuBEAM::Holder
+    attr_accessor :env
+  end
+end

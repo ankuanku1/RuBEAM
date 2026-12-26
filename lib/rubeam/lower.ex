@@ -1022,7 +1022,7 @@ defmodule RuBEAM.Lower do
         # constants stay defined there, once)
 
         %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}}, {i, cm, d} ->
-          {i, cm, d ++ mods}
+          {i, cm, d ++ Enum.reverse(mods)}
 
         _, acc ->
           acc
@@ -1817,6 +1817,12 @@ defmodule RuBEAM.Lower do
        when n in ["included", "class_methods", "prepended"] do
     if concern_owner?(owner) and (n == "class_methods" or c["arguments"] == nil), do: [], else: body_stmt2(c, owner)
   end
+
+  # `include A, B` is `include B; include A`: B's hook runs first, and A comes
+  # before B among the ancestors
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => k, "block" => nil, "arguments" => %{"arguments" => [_, _ | _] = mods} = args} = c, owner)
+       when k in ["extend", "include"],
+       do: mods |> Enum.reverse() |> Enum.flat_map(&body_stmt_plain(%{c | "arguments" => %{args | "arguments" => [&1]}}, owner))
 
   defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => mods}} = c, owner)
        when k in ["extend", "include"] do
