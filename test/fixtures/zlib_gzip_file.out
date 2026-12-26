@@ -1,0 +1,27 @@
+12
+12
+"header is already written"
+true
+false
+"\x1F\x8B\b\x18\x00\xCA\x9A;"
+"hello world\nhello\n12a\nb\nc\nx1007\n"
+32
+"notes.txt"
+"about"
+1000000000
+"hello world\n"
+"hell"
+false
+5
+true
+[12, 6, 4, 2, 2, 6]
+32
+"not in gzip format"
+true
+true
+true
+["in a file\n", "in a file\n", "in a file\n"]
+"in a file\nin a file\nin a file\n"
+["A", "B"]
+Few
+["a", "b"]

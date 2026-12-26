@@ -562,6 +562,8 @@ defmodule RuBEAM.Builtins do
   def new_builtin("Array", [n, v], nil, _) when is_integer(n), do: List.duplicate(v, n)
 
   def new_builtin("Array", [a], _, _) when is_list(a), do: a
+  # (an instance of a class that extends Array: UserAgent::Browsers::Chrome.new(agents))
+  def new_builtin("Array", [%Obj{ivars: %{__value__: a}}], _, _) when is_list(a), do: a
   def new_builtin("Array", [n], blk, env) when is_integer(n),
     do: Enum.map(Values.to_list({:range, 0, n, true}), &yield1(blk, &1, env))
 

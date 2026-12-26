@@ -1,5 +1,8 @@
 # Zlib (a C extension in CRuby), on OTP's :zlib: one-shot deflate/inflate,
-# gzip/gunzip and the checksums.
+# gzip/gunzip and the checksums; gzip files written piece by piece.
+require "rubeam/holder"
+require "stringio"
+
 module Zlib
   class Error < StandardError; end
   class DataError < Error; end
@@ -39,6 +42,208 @@ module Zlib
 
   class GzipFile
     class Error < Zlib::Error; end
+    class NoFooter < Error; end
+    class CRCError < Error; end
+    class LengthError < Error; end
+
+    # (one object, however many hold it: its place in the stream)
+    include RuBEAM::Holder
+
+    attr_reader :orig_name, :comment, :level
+
+    def self.wrap(*args, **options)
+      gz = new(*args, **options)
+      return gz unless block_given?
+      begin
+        yield gz
+      ensure
+        gz.close unless gz.closed?
+      end
+    end
+
+    def mtime = Time.at(@mtime || 0)
+    def closed? = @io.nil?
+    def to_io = @io
+    def sync = false
+    def os_code = 3
+
+    def close
+      io = finish
+      io.close if io.respond_to?(:close)
+      io
+    end
+
+    private
+      def open!
+        raise Error, "closed gzip stream" if @io.nil?
+      end
+  end
+
+  # Compresses as it's written to (what Rack::Deflater sends), to an object
+  # with a `write`. Belongs to the thread that made it.
+  class GzipWriter < GzipFile
+    def self.open(path, level = nil, strategy = nil, &block) = wrap(File.open(path, "wb"), level, strategy, &block)
+
+    def initialize(io, level = nil, _strategy = nil, **_options)
+      @io = io
+      @level = level || DEFAULT_COMPRESSION
+      @stream = __native__(:Zlib, :open_deflate, @level)
+      @crc = 0
+      @size = 0
+    end
+
+    def mtime=(time)
+      raise GzipFile::Error, "header is already written" if @begun
+      @mtime = time.to_i
+    end
+
+    def orig_name=(name)
+      raise GzipFile::Error, "header is already written" if @begun
+      @orig_name = name
+    end
+
+    def comment=(text)
+      raise GzipFile::Error, "header is already written" if @begun
+      @comment = text
+    end
+
+    def write(*parts)
+      parts.sum do |part|
+        text = part.to_s
+        open!
+        head
+        @crc = Zlib.crc32(text, @crc)
+        @size += text.bytesize
+        send_out(__native__(:Zlib, :deflate_part, @stream, text, NO_FLUSH))
+        text.bytesize
+      end
+    end
+
+    def <<(text)
+      write(text)
+      self
+    end
+
+    def print(*parts)
+      parts.each { |part| write(part) }
+      nil
+    end
+
+    def puts(*lines)
+      out = StringIO.new
+      out.puts(*lines)
+      write(out.string)
+      nil
+    end
+
+    def printf(...)
+      write(format(...))
+      nil
+    end
+
+    def putc(char)
+      write(char.is_a?(Integer) ? (char & 255).chr : char.to_s[0])
+      char
+    end
+
+    def pos = @size
+    def tell = @size
+
+    def flush(how = SYNC_FLUSH)
+      open!
+      head
+      send_out(__native__(:Zlib, :deflate_part, @stream, "", how)) unless how == NO_FLUSH
+      @io.flush if @io.respond_to?(:flush)
+      self
+    end
+
+    # the rest of it; the object written to is left open
+    def finish
+      open!
+      head
+      send_out(__native__(:Zlib, :deflate_part, @stream, "", FINISH) + [@crc, @size & 0xffffffff].pack("VV"))
+      __native__(:Zlib, :close_stream, @stream)
+      io = @io
+      @io = nil
+      io
+    end
+
+    private
+      def head
+        return if @begun
+        @begun = true
+        @mtime ||= Time.now.to_i
+        flags = (@orig_name ? 8 : 0) | (@comment ? 16 : 0)
+        extra = @level == BEST_SPEED ? 4 : @level == BEST_COMPRESSION ? 2 : 0
+        send_out([0x1f, 0x8b, 8, flags, @mtime, extra, 3].pack("CCCCVCC") + (@orig_name ? "#{@orig_name}\0".b : "") + (@comment ? "#{@comment}\0".b : ""))
+      end
+
+      def send_out(bytes)
+        @io.write(bytes) unless bytes.empty?
+      end
+  end
+
+  # Reads what's compressed in an object with a `read`: all of it, the first
+  # time it's asked for
+  class GzipReader < GzipFile
+    include Enumerable
+
+    def self.open(path, &block) = wrap(File.open(path, "rb"), &block)
+    def self.zcat(io) = new(io).read
+
+    def initialize(io, **_options)
+      @io = io
+      data = io.read.to_s
+      raise GzipFile::Error, "not in gzip format" unless data.b.start_with?("\x1F\x8B".b)
+      flags, @mtime, extra = data.byteslice(3, 7).unpack("CVC")
+      @level = extra == 4 ? BEST_SPEED : extra == 2 ? BEST_COMPRESSION : DEFAULT_COMPRESSION
+      at = 10
+      at += 2 + data.byteslice(at, 2).unpack1("v") if flags & 4 != 0
+      @orig_name, at = name_at(data, at) if flags & 8 != 0
+      @comment, at = name_at(data, at) if flags & 16 != 0
+      @text = StringIO.new(Zlib.gunzip(data))
+    end
+
+    def read(*args)
+      open!
+      @text.read(*args)
+    end
+
+    def gets(*args) = @text.gets(*args)
+    def readline(*args) = gets(*args) || raise(EOFError, "end of file reached")
+    def readlines(*args) = @text.readlines(*args)
+    def getc = @text.getc
+    def getbyte = @text.getbyte
+    def eof? = @text.eof?
+    def eof = eof?
+    def pos = @text.pos
+    def tell = pos
+    def rewind = @text.rewind
+
+    def each_line(*args, &block)
+      return readlines(*args).each unless block
+      readlines(*args).each(&block)
+      self
+    end
+    alias each each_line
+
+    def each_byte(&block)
+      read.each_byte(&block)
+      self
+    end
+
+    def finish
+      open!
+      io = @io
+      @io = nil
+      io
+    end
+
+    private
+      def name_at(data, at)
+        length = data.byteslice(at, data.bytesize).b.index("\0".b)
+        [data.byteslice(at, length), at + length + 1]
+      end
   end
 
   def self.deflate(data, level = DEFAULT_COMPRESSION) = Deflate.deflate(data, level)

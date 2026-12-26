@@ -44,6 +44,18 @@ defmodule RuBEAM.Native.Zlib do
     end
   end
 
+  @doc "a stream of raw deflate (GzipWriter writes the header and the end itself)"
+  def open_deflate(level) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, level(level), :deflated, -15, 8, :default)
+    z
+  end
+
+  def deflate_part(z, data, flush),
+    do: z |> :zlib.deflate(data, case(flush, do: (0 -> :none; 3 -> :full; 4 -> :finish; _ -> :sync))) |> IO.iodata_to_binary()
+
+  def close_stream(z), do: (:zlib.close(z); nil)
+
   def crc32(data, crc), do: :erlang.crc32(crc, data)
   def adler32(data, adler), do: :erlang.adler32(adler, data)
 
