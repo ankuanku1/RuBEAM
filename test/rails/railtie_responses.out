@@ -35,7 +35,7 @@ cache-control: "max-age=0, private, must-revalidate"
 content-security-policy: "script-src http://localhost/assets/ 'nonce-nonce-for-/notes/1'; object-src 'none'; base-uri 'self'; style-src 'self' https://styles.example/show"
 content-security-policy-report-only: "img-src 'none'"
 content-type: "text/html; charset=utf-8"
-etag: "W/\"ea7e7bfaf43e7d23fa1898134715d20d\""
+etag: "W/\"505c2580860a13475a7e2e0d7078e552\""
 feature-policy: "camera 'self'; fullscreen 'self'"
 referrer-policy: "strict-origin-when-cross-origin"
 vary: "Accept, X-Requested-With, Sec-Fetch-Site"
@@ -46,7 +46,7 @@ x-request-id: "id-1"
 x-rev: nil
 x-version: "0"
 x-xss-protection: "0"
-<meta name="csp-nonce" content="nonce-for-/notes/1" /> true
+<meta name="action-cable-url" content="/cable" /> <meta name="csp-nonce" content="nonce-for-/notes/1" /> true
 == /notes/new 200
 cache-control: "max-age=0, private, must-revalidate"
 content-security-policy: "script-src http://localhost/assets/ 'nonce-nonce-for-/notes/new'; object-src 'none'; base-uri 'self'; style-src 'self' https://styles.example/new"
@@ -80,7 +80,6 @@ x-version: "0"
 x-xss-protection: "0"
 quiet
 36
-ActionDispatch::HostAuthorization
 ActionDispatch::Static
 ActionDispatch::Executor
 Rack::Runtime

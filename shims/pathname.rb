@@ -6,7 +6,10 @@ class Pathname
   attr_reader :path
 
   def initialize(path)
-    @path = path.to_s
+    path = path.to_path if path.respond_to?(:to_path)
+    raise TypeError, "Pathname.new requires a String, #to_path or #to_str" unless path.respond_to?(:to_str)
+
+    @path = path.to_str
   end
 
   def to_s = @path
@@ -21,9 +24,24 @@ class Pathname
   def extname = (b = __basename(@path); i = b.rindex("."); i.nil? || i.zero? ? "" : b[i..])
   def join(*parts) = parts.reduce(self) { |a, b| a + b }
 
+  # (each `..` the other starts with takes off a name of this one)
   def +(other)
-    o = other.to_s
-    Pathname.new(o.start_with?("/") ? o : (@path.end_with?("/") ? @path + o : "#{@path}/#{o}"))
+    rest = other.to_s
+    return Pathname.new(rest) if rest.start_with?("/")
+
+    dir = @path.sub(/(?<=[^\/])\/+\z/, "")
+    dir = "" if dir == "."
+    while (m = rest.match(/\A\.\.?(\/+|\z)/))
+      if m[0].start_with?("..")
+        break if dir == "" || dir == ".." || dir.end_with?("/..")
+        dir = dir.sub(/(\A|\/+)[^\/]+\z/) { $1 == "/" && $~.pre_match == "" ? "/" : "" }
+        dir = "" if dir == "."
+      end
+      rest = m.post_match
+    end
+    return Pathname.new(dir == "" ? "." : dir) if rest == ""
+
+    Pathname.new(dir == "" || dir.end_with?("/") ? dir + rest : "#{dir}/#{rest}")
   end
 
   def /(other) = self + other

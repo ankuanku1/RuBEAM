@@ -1335,6 +1335,25 @@ defmodule RuBEAM.Loader do
       else: n |> Map.delete("type") |> mentions(lex, acc)
   end
 
+  # `get "/blobs/:id" => "active_storage/blobs/redirect#show"` (an engine's
+  # routes) names ActiveStorage::Blobs::RedirectController, and within
+  # `scope module: "action_mailbox/ingresses" do … end` it's one of that module's
+  defp mentions(%{"type" => "string_node", "unescaped" => s}, _lex, acc) when is_binary(s), do: route_mention(s, "", acc)
+
+  defp mentions(%{"type" => "call_node", "receiver" => nil, "name" => "scope", "arguments" => %{"arguments" => [_ | _] = args}, "block" => %{"type" => "block_node"} = blk} = n, lex, acc) do
+    module =
+      Enum.find_value(args, "", fn
+        %{"type" => "keyword_hash_node", "elements" => els} ->
+          Enum.find_value(els, fn e -> with %{"key" => %{"unescaped" => "module"}, "value" => %{"unescaped" => m}} when is_binary(m) <- e, do: m <> "/" end)
+
+        _ ->
+          nil
+      end)
+
+    acc = if module == "", do: acc, else: blk |> strings([]) |> Enum.reduce(acc, &route_mention(&1, module, &2))
+    n |> Map.delete("type") |> mentions(lex, acc)
+  end
+
   defp mentions(%{"type" => "call_node", "name" => i, "arguments" => %{"arguments" => args}} = n, lex, acc) when i in ["include", "extend", "prepend"] do
     acc = Enum.reduce(args, acc, &ancestor(&2, lex, &1))
     n |> Map.delete("name") |> Map.delete("type") |> mentions(lex, acc)
@@ -1343,6 +1362,24 @@ defmodule RuBEAM.Loader do
   defp mentions(%{} = node, lex, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> mentions(v, lex, acc) end)
   defp mentions(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &mentions(&1, lex, &2))
   defp mentions(_, _, acc), do: acc
+
+  # (Rails' own are required by its patch: shims/patches/rails/application/finisher.after.rb)
+  defp route_mention("rails/" <> _, "", acc), do: acc
+
+  defp route_mention(s, module, {names, anc} = acc) do
+    if :binary.match(s, "#") != :nomatch and String.match?(s, ~r{\A[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*#[a-z_0-9]+[?!]?\z}) do
+      [path, _] = String.split(module <> s, "#")
+      {mods, [c]} = path |> String.split("/") |> Enum.map(&camelize(&1, %{})) |> Enum.split(-1)
+      {mention(names, c <> "Controller", {if(mods != [], do: Enum.join(mods, "::")), ""}), anc}
+    else
+      acc
+    end
+  end
+
+  defp strings(%{"type" => "string_node", "unescaped" => s}, acc) when is_binary(s), do: [s | acc]
+  defp strings(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> strings(v, acc) end)
+  defp strings(l, acc) when is_list(l), do: Enum.reduce(l, acc, &strings/2)
+  defp strings(_, acc), do: acc
 
   defp mention(names, c, how), do: Map.update(names, c, MapSet.new([how]), &MapSet.put(&1, how))
 

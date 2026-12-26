@@ -1,5 +1,6 @@
 require "rails"
 require "action_controller/railtie"
+require "action_cable/engine"
 
 class PlainFormatter < Logger::Formatter
   def call(_severity, _time, _program, message) = "log: #{message}\n"

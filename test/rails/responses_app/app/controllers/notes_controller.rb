@@ -6,7 +6,7 @@ class NotesController < ApplicationController
     render plain: "notes"
   end
 
-  def show = render(inline: "<%= csp_meta_tag %> <%= content_security_policy?.present? %>")
+  def show = render(inline: "<%= action_cable_meta_tag %> <%= csp_meta_tag %> <%= content_security_policy?.present? %>")
   def quiet = render(plain: "quiet")
 
   def new

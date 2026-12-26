@@ -1,5 +1,6 @@
 # What an application's answers carry besides their pages: the headers its
 # middleware, its initializers and its concerns give them.
+ENV["RAILS_ENV"] = "test"
 require_relative "responses_app/config/environment"
 require "rack/mock"
 

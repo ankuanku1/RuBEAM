@@ -1,0 +1,14 @@
+"."  .  .  ..  /  /c  c  ../c  ../../c  c  c/../d  c/  ../
+".."  ..  ..  ../..  /  /c  ../c  ../../c  ../../../c  ../c  ../c/../d  ../c/  ../../
+"/"  /  /  /  /  /c  /c  /c  /c  /c  /c/../d  /c/  /
+"a"  a  a  .  /  /c  a/c  c  ../c  a/c  a/c/../d  a/c/  .
+"a/b"  a/b  a/b  a  /  /c  a/b/c  a/c  c  a/b/c  a/b/c/../d  a/b/c/  a
+"../a"  ../a  ../a  ..  /  /c  ../a/c  ../c  ../../c  ../a/c  ../a/c/../d  ../a/c/  ..
+"/a"  /a  /a  /  /  /c  /a/c  /c  /c  /a/c  /a/c/../d  /a/c/  /
+"/a/b"  /a/b  /a/b  /a  /  /c  /a/b/c  /a/c  /c  /a/b/c  /a/b/c/../d  /a/b/c/  /a
+"./a"  ./a  ./a  .  /  /c  ./a/c  c  ../c  ./a/c  ./a/c/../d  ./a/c/  .
+"a/.."  a/..  a/..  a/../..  /  /c  a/../c  a/../../c  a/../../../c  a/../c  a/../c/../d  a/../c/  a/../../
+"a//b"  a//b  a//b  a  /  /c  a//b/c  a/c  c  a//b/c  a//b/c/../d  a//b/c/  a
+"a/"  a  a  .  /  /c  a/c  c  ../c  a/c  a/c/../d  a/c/  .
+""  .  .  ..  /  /c  c  ../c  ../../c  c  c/../d  c/  ../
+Pathname.new requires a String, #to_path or #to_str
