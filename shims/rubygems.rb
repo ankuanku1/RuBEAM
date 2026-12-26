@@ -5,6 +5,7 @@ module Gem
   def self.path = []
   def self.default_dir = ""
   def self.loaded_specs = {}
+  def self.win_platform? = false
   def self.ruby_version = Version.new(RUBY_VERSION)
 
   class Version

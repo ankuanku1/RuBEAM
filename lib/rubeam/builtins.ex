@@ -1904,8 +1904,8 @@ defmodule RuBEAM.Builtins do
   # File.open/new: an Erlang file device (a process holding the position), so
   # reads and seeks don't change the Ruby value. With a block it's closed after.
   defp klass("File", n__m, n, [path | rest], blk, env) when n__m in [:open, :new] do
-    mode = case rest do [m | _] when is_binary(m) or is_integer(m) -> m; _ -> "r" end
-    dev = RuBEAM.Native.Files.open_device(path, mode)
+    {mode, perm} = RuBEAM.Native.Files.open_args(rest)
+    dev = RuBEAM.Native.Files.open_device(path, mode, perm)
 
     if blk != nil and n == "open" do
       try do

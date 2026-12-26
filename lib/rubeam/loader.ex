@@ -26,7 +26,8 @@ defmodule RuBEAM.Loader do
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "copy_stream" => "io/copy_stream", "lazy" => "lazy", "to_set" => "set",
               "ObjectSpace" => "rubeam/object_space", "Warning" => "rubeam/warning", "Marshal" => "rubeam/marshal",
-              "caller_locations" => "rubeam/backtrace", "caller" => "rubeam/backtrace"}
+              "caller_locations" => "rubeam/backtrace", "caller" => "rubeam/backtrace",
+              "File.stat" => "file_stat"}
 
   def expand(ast, file, load_path \\ []) do
     Process.put(:rubeam_files, :persistent_term.get(:rubeam_files, %{}))
@@ -1904,6 +1905,12 @@ defmodule RuBEAM.Loader do
   # (File.mtime is a Time)
   defp mentioned_names(%{"type" => "call_node", "receiver" => %{}, "name" => "mtime"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "Time"))
+
+  defp mentioned_names(%{"type" => "call_node", "receiver" => %{"name" => "File"}, "name" => n} = node, acc) when n in ["stat", "lstat"],
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "File.stat"))
+
+  defp mentioned_names(%{"type" => "constant_path_node", "parent" => %{"name" => "File"}, "name" => "Stat"} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "File.stat"))
 
   defp mentioned_names(%{"type" => "call_node", "name" => "each_caller_location"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "caller_locations"))

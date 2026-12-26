@@ -72,7 +72,10 @@ class Pathname
   def empty? = directory? ? Dir.children(@path).empty? : File.zero?(@path)
   def mtime = File.mtime(@path)
   def binread(*) = File.binread(@path)
-  def write(data, *) = File.write(@path, data)
+  def write(...) = File.write(@path, ...)
+  def binwrite(...) = File.binwrite(@path, ...)
+  def chmod(mode) = File.chmod(mode, @path)
+  def stat = File.stat(@path)
   def delete = File.delete(@path)
   alias_method :unlink, :delete
   def split = [dirname, basename]
