@@ -4757,8 +4757,8 @@ defmodule RuBEAM.Compiler do
 
     {pat_names, call} =
       if rest,
-        do: {names ++ [rest], quote(do: RT.mlhs_rest(unquote(t), unquote(length(names))))},
-        else: {names, quote(do: RT.mlhs(unquote(t), unquote(length(names))))}
+        do: {names ++ [rest], quote(do: RT.mlhs_rest(unquote(t), unquote(length(names)), &env/0))},
+        else: {names, quote(do: RT.mlhs(unquote(t), unquote(length(names)), &env/0))}
 
     # like a single assignment to a captured variable: an error if it runs (it
     # may sit in the closure fallback of a loop that normally threads it)
@@ -6249,7 +6249,7 @@ defmodule RuBEAM.Compiler do
           nreq = length(ps.req)
           # (a lambda doesn't take an array apart)
           bind = if lambda?, do: :mlhs_rest, else: :block_rest
-          [quote(do: unquote(Enum.map(ps.req, &v/1) ++ [v(ps.rest)]) = RT.unquote(bind)(unquote(args), unquote(nreq)))]
+          [quote(do: unquote(Enum.map(ps.req, &v/1) ++ [v(ps.rest)]) = RT.unquote(bind)(unquote_splicing([args, nreq] ++ if(lambda?, do: [], else: [quote(do: &env/0)]))))]
 
         names == [] ->
           [quote(do: _ = unquote(args))]
@@ -6267,7 +6267,7 @@ defmodule RuBEAM.Compiler do
            end]
 
         true ->
-          [quote(do: unquote(Enum.map(names, &v/1)) = RT.block_args(unquote(args), unquote(length(names))))]
+          [quote(do: unquote(Enum.map(names, &v/1)) = RT.block_args(unquote(args), unquote(length(names)), &env/0))]
       end
 
     # `|a, &blk|`: the block given to the call comes with its arguments (RT.block_arg)
@@ -7512,7 +7512,7 @@ defmodule RuBEAM.Compiler do
         pnames == [] -> []
         ps.rest != nil -> [quote(do: unquote(Enum.map(pnames, &v/1)) = RT.block_rest(unquote(args_q), unquote(length(ps.req))))]
         length(ps.req) == 1 -> [quote(do: unquote(v(hd(ps.req))) = hd(unquote(args_q)))]
-        true -> [quote(do: unquote(Enum.map(ps.req, &v/1)) = RT.block_args(unquote(args_q), unquote(length(ps.req))))]
+        true -> [quote(do: unquote(Enum.map(ps.req, &v/1)) = RT.block_args(unquote(args_q), unquote(length(ps.req)), &env/0))]
       end
     end
 

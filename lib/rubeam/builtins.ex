@@ -259,6 +259,20 @@ defmodule RuBEAM.Builtins do
   end
 
   defp k("String", [v], _, env), do: {:ok, str(v, env)}
+  # (an object's to_ary, or its to_a: a relation's records)
+  defp k("Array", [%Obj{ivars: iv} = v], _, env) when not is_map_key(iv, :__value__) do
+    found =
+      Enum.find_value(["to_ary", "to_a"], fn m ->
+        with true <- I.call(v, "respond_to?", [{:sym, m}], nil, nil, env) == true, l when l != nil <- I.call(v, m, [], nil, nil, env) do
+          if is_list(l), do: {:ok, l}, else: err("TypeError", "can't convert #{Values.shown_class(v.class)} to Array (#{Values.shown_class(v.class)}##{m} gives #{Values.shown_class(Values.class_of(l))})")
+        else
+          _ -> nil
+        end
+      end)
+
+    found || {:ok, Values.to_list(v)}
+  end
+
   defp k("Array", [v], _, _), do: {:ok, Values.to_list(v)}
 
   # (Rails' `load` of an initializer, the routes, an environment: compiled in,

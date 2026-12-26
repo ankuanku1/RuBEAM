@@ -1807,6 +1807,27 @@ defmodule RuBEAM.Runtime do
   def arg1([x | _]), do: x
   def arg1([]), do: nil
 
+  # `a, b = v`, `|a, b|` given one object: its to_ary, if it has one (a relation's
+  # records). `env` is a function, called only for an object
+  defp elements(%Obj{ivars: iv} = o, env) when not is_map_key(iv, :__value__) do
+    env = env.()
+
+    if I.call(o, "respond_to?", [{:sym, "to_ary"}, true], nil, nil, env) == true do
+      case I.call(o, "to_ary", [], nil, nil, env) do
+        l when is_list(l) -> l
+        nil -> [o]
+        x -> RubyError.raise!("TypeError", "can't convert #{Values.shown_class(o.class)} to Array (#{Values.shown_class(o.class)}#to_ary gives #{Values.shown_class(Values.class_of(x))})")
+      end
+    else
+      [o]
+    end
+  end
+
+  defp elements(v, _), do: [v]
+
+  def block_args([%Obj{} = o], n, env) when n > 1, do: block_args(elements(o, env), n)
+  def block_args(args, n, _), do: block_args(args, n)
+
   def block_args(args, n) do
     args =
       case args do
@@ -1835,14 +1856,25 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  def mlhs(v, n, _) when is_list(v), do: pad(v, n)
+  def mlhs(%Obj{ivars: %{__value__: _}} = v, n, _), do: mlhs(v, n)
+  def mlhs(v, n, env), do: v |> elements(env) |> pad(n)
+
   def mlhs(v, n) when is_list(v), do: pad(v, n)
   def mlhs(%Obj{ivars: %{__value__: v}}, n) when is_list(v), do: pad(v, n)
   def mlhs(v, n), do: pad([v], n)
 
   @doc "`{ |a, *rest| }`: a lone array is taken apart, as for `|a, b|` (not for `|*rest|`)"
+  def block_rest([%Obj{} = o], n, env) when n > 0, do: block_rest(elements(o, env), n)
+  def block_rest(args, n, _), do: block_rest(args, n)
+
   def block_rest([l], n) when is_list(l) and n > 0, do: mlhs_rest(l, n)
   def block_rest([%Obj{ivars: %{__value__: l}}], n) when is_list(l) and n > 0, do: mlhs_rest(l, n)
   def block_rest(args, n), do: mlhs_rest(args, n)
+
+  def mlhs_rest(%Obj{ivars: %{__value__: _}} = v, n, _), do: mlhs_rest(v, n)
+  def mlhs_rest(%Obj{} = v, n, env), do: v |> elements(env) |> mlhs_rest(n)
+  def mlhs_rest(v, n, _), do: mlhs_rest(v, n)
 
   def mlhs_rest(%Obj{ivars: %{__value__: v}}, n) when is_list(v), do: mlhs_rest(v, n)
 
