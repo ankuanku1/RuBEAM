@@ -239,7 +239,9 @@ defmodule RuBEAM.Compiler.Namespaces do
             %{^name => idx} ->
               prev = Enum.at(out, idx)
               old = body_of(prev)
-              new = body_of(c)
+              # (`module A::B; class C` and `module A; module B; class C`: names
+              # resolve in the scopes each is written in)
+              new = if (c["__lex"] || []) == (prev["__lex"] || []), do: body_of(c), else: Enum.map(body_of(c), &own_scope(&1, c["__lex"] || []))
               key = fn d -> {d["receiver"] != nil, d["name"]} end
               defs = fn b -> MapSet.new(for %{"type" => "def_node"} = d <- b, do: key.(d)) end
 
@@ -272,6 +274,10 @@ defmodule RuBEAM.Compiler.Namespaces do
 
     out
   end
+
+  defp own_scope(%{"type" => "def_node"} = d, lex), do: Map.put_new(d, "__lex", lex)
+  defp own_scope(%{} = st, lex), do: Map.put_new(st, "__clex", lex)
+  defp own_scope(st, _), do: st
 
   defp body_of(%{"body" => %{"body" => b}}) when is_list(b), do: b
   defp body_of(_), do: []
@@ -533,11 +539,13 @@ defmodule RuBEAM.Compiler.Namespaces do
         {inline, body} =
           Enum.split_with(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
 
-        mods = Enum.flat_map(inline, &((&1["arguments"] && &1["arguments"]["arguments"]) || [])) ++ Map.get(by_class, cname, [])
+        mods =
+          for(st <- inline, m <- (st["arguments"] && st["arguments"]["arguments"]) || [], do: {m, stmt_lex(st, c)}) ++
+            for m <- Map.get(by_class, cname, []), do: {m, c["__lex"] || []}
 
         body =
-          Enum.reduce(mods, body, fn m, body ->
-            case resolve_mixin(path_name(m), c["__lex"] || [], table) do
+          Enum.reduce(mods, body, fn {m, lex}, body ->
+            case resolve_mixin(path_name(m), lex, table) do
               # a module that isn't in the program (e.g. patched away): nothing to add
               nil -> body
               full -> prepend_defs(body, table[full])
