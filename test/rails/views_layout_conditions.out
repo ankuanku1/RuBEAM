@@ -1,0 +1,8 @@
+LayoutTestController: plain(page index) | plain(page show) | plain(page edit)
+OnlyController: page index | page show | page edit
+ExceptController: page index | page show | fancy(page edit)
+ChildController: page index | page show | fancy(page edit)
+AgainController: fancy(page index) | fancy(page show) | fancy(page edit)
+ImpliedController: implied(page index) | fancy(page show) | implied(page edit)
+MethodController: page index | fancy(page show) | page edit
+ProcController: fancy(page index) | page show | plain(page edit)
