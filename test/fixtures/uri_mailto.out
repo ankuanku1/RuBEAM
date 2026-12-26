@@ -1,0 +1,29 @@
+["a@b.co", true]
+["a.b+c@x-y.example.com", true]
+["a@localhost", true]
+["a b@c.d", false]
+["a@-b.c", false]
+["@b.c", false]
+["a@b..c", false]
+["", false]
+["a@b.co\n", false]
+URI::MailTo
+"mailto"
+"joe@example.com"
+[["subject", "Hi%20you"], ["cc", "ann@example.com"]]
+"mailto:joe@example.com?subject=Hi%20you&cc=ann@example.com"
+"joe@example.com?subject=Hi%20you&cc=ann@example.com"
+nil
+"To: joe@example.com\nSubject: Hi you\nCc: ann@example.com\n\n\n"
+[["subject", "x"]]
+"a@b.c,d@e.f"
+mailto:bob@example.com?a=b
+mailto:joe@example.com?subject=Ruby
+mailto:j@e.com?Subject=Ruby&Cc=jack@example.com
+mailto:l@example.com?subject=subscribe
+mailto:a@b.c,d@e.f
+unrecognised opaque part for mailtoURL: nobody
+unrecognised opaque part for mailtoURL: a@b@c
+bad component(expected opaque component): nothing
+an address in 'to' is invalid as uri-escaped addr-spec "a@-b"
+true
