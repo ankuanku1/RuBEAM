@@ -22,7 +22,7 @@ defmodule RuBEAM.Lower do
   @thread ~w(thread_mattr_reader thread_cattr_reader thread_mattr_writer thread_cattr_writer thread_mattr_accessor thread_cattr_accessor)
 
   def run(ast) do
-    ast = update_in(ast, ["statements"], &(&1 && &1 |> constant_singletons() |> config_accessors() |> config_names([]) |> current_attributes() |> load_hooks()))
+    ast = update_in(ast, ["statements"], &(&1 && &1 |> nameless_classes() |> constant_singletons() |> config_accessors() |> config_names([]) |> current_attributes() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
@@ -68,6 +68,76 @@ defmodule RuBEAM.Lower do
   end
 
   defp config_accessors(n), do: n
+
+  # `Class.new.include(ActionText::ContentHelper).new`: a class to try a module
+  # on. What it's made of is known here, so it's a hidden class with no name,
+  # written after the last of those modules' definitions (or, for modules that
+  # aren't the program's, before the statement that uses it).
+  defp nameless_classes(%{"body" => stmts} = b) when is_list(stmts) do
+    classes = Enum.reduce(stmts, %{}, &class_spots(&1, [], &2))
+
+    {stmts, made} =
+      stmts
+      |> Enum.with_index()
+      |> Enum.map_reduce([], fn {st, i}, made ->
+        case nameless(st, [], classes) do
+          ^st -> {st, made}
+          st -> {st, for(c <- Process.delete({__MODULE__, :nameless}) || [], do: {i, c}) ++ made}
+        end
+      end)
+
+    if made == [], do: b, else: %{b | "body" => place_nameless(stmts, made)}
+  end
+
+  defp nameless_classes(b), do: b
+
+  defp place_nameless(stmts, made) do
+    spots = stmts |> Enum.with_index() |> Enum.map(fn {st, i} -> {i, class_spots(st, [], %{})} end)
+
+    at =
+      Enum.group_by(made, fn {i, c} ->
+        used = for %{"arguments" => %{"arguments" => ms}} <- c["body"]["body"], m <- ms, do: String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(m), "::")
+        spots |> Enum.filter(fn {_, s} -> Enum.any?(used, &is_map_key(s, &1)) end) |> Enum.map(&(elem(&1, 0) + 1)) |> Enum.max(fn -> i end)
+      end, &elem(&1, 1))
+
+    (Enum.with_index(stmts) ++ [{nil, length(stmts)}])
+    |> Enum.flat_map(fn {st, i} -> Enum.reverse(at[i] || []) ++ if(st, do: [st], else: []) end)
+  end
+
+  defp nameless(%{"type" => t, "body" => b} = n, path, classes) when t in ["class_node", "module_node"],
+    do: %{n | "body" => nameless(b, path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"], classes)}
+
+  defp nameless(%{"type" => "call_node", "name" => "include", "block" => nil, "arguments" => %{"arguments" => [_ | _] = mods},
+                  "receiver" => %{"type" => "call_node", "name" => "new", "block" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Class"}} = made} = n, path, classes) do
+    supers = (made["arguments"] || %{})["arguments"] || []
+    names = Enum.map(supers ++ mods, &full_name(RuBEAM.Compiler.Namespaces.path_name(&1), path, classes))
+
+    if length(supers) < 2 and nil not in names do
+      l = n["line"]
+      name = "+#<Class:0x#{String.pad_leading(RuBEAM.Fresh.id(l), 16, "0")}>+"
+      ref = %{"type" => "constant_path_node", "parent" => nil, "name" => name, "line" => l}
+      {above, included} = Enum.split(Enum.map(names, &rooted_path(&1, l)), length(supers))
+
+      cls = %{"type" => "class_node", "name" => name, "constant_path" => ref, "superclass" => List.first(above), "line" => l, "__hidden" => true,
+              "body" => %{"type" => "statements_node", "line" => l,
+                          "body" => [%{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "line" => l,
+                                       "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => included}}]}}
+
+      Process.put({__MODULE__, :nameless}, [cls | Process.get({__MODULE__, :nameless}, [])])
+      ref
+    else
+      n
+    end
+  end
+
+  defp nameless(%{} = n, path, classes), do: Map.new(n, fn {k, v} -> {k, nameless(v, path, classes)} end)
+  defp nameless(l, path, classes) when is_list(l), do: Enum.map(l, &nameless(&1, path, classes))
+  defp nameless(n, _, _), do: n
+
+  # a constant's full name from where it's written, or nil for a computed one
+  defp full_name(nil, _, _), do: nil
+  defp full_name("::" <> name, _, _), do: name
+  defp full_name(name, path, classes), do: Enum.find(Enum.map(length(path)..0//-1, &Enum.join(Enum.take(path, &1) ++ [name], "::")), name, &is_map_key(classes, &1))
 
   # `Null = Object.new; def Null.complete!; end` (Active Support's
   # ExecutionWrapper): a constant's object with methods of its own is made of a
