@@ -5,6 +5,8 @@ end of the transaction
 later 1, 1 notes, open: false
 later 3, 1 notes, open: false
 later 5, 1 notes, open: false
+[{"a" => 1, "_aj_hash_with_indifferent_access" => true}, {"_aj_serialized" => "ActiveJob::Serializers::DateSerializer", "value" => "2026-01-02"}]
+ActiveSupport::HashWithIndifferentAccess {"a" => 1} Fri, 02 Jan 2026
 tagged NowJob
 voice 1!
 false

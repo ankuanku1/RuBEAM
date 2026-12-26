@@ -2,6 +2,7 @@
 # for it (enqueue_after_transaction_commit), one by one and with perform_all_later;
 # and a mixin given in a hook within a hook, and in to_prepare
 require "rails"
+require "action_controller/railtie"
 require "active_record/railtie"
 require "active_job/railtie"
 
@@ -76,6 +77,16 @@ Note.transaction do
   LaterJob.perform_later(6)
   raise ActiveRecord::Rollback
 end
+
+class PagesController < ActionController::Base; end
+
+class ParamsJob < ActiveJob::Base
+  def perform(params, at) = puts("#{params.class} #{params} #{at.inspect}")
+end
+
+given = ParamsJob.new(ActionController::Parameters.new(a: 1, b: 2).permit(:a), Date.new(2026, 1, 2)).serialize
+p given["arguments"]
+ActiveJob::Base.execute(given)
 
 puts NowJob.new.tag, Voice.speak(1)
 p ActiveJob::Base.enqueue_after_transaction_commit, ActiveJob::Base.include?(ActiveJob::EnqueueAfterTransactionCommit)

@@ -223,8 +223,44 @@ defmodule RuBEAM.Loader do
 
   defp only_file(st, _), do: st
 
+  # A file required within a method, that uses what this statement defines as it
+  # loads, goes after it: ActiveJob::Serializers.make_shareable! requires
+  # active_job/arguments, whose load hook adds to the serializers
+  defp needs_first?(req, st, file, load_path) do
+    with {kind, name} <- required(req),
+         true <- name in method_requires(st, false),
+         path when is_binary(path) <- resolve(kind, name, file, load_path) do
+      uses = file_uses(path)
+
+      Enum.any?(defined_names(st, []), fn full ->
+        {c, prefix} = full |> String.split("::") |> List.pop_at(-1)
+        # (a definition's own name is there with no module around it)
+        Enum.any?(Map.get(uses, c, []), fn {p, lex} -> lex != "" and String.trim_leading(p || "", "::") == Enum.join(prefix, "::") end)
+      end)
+    else
+      _ -> false
+    end
+  end
+
+  defp method_requires(%{"type" => "def_node", "body" => b}, _), do: method_requires(b, true)
+
+  defp method_requires(%{} = n, within) do
+    own = if within, do: (case required(n) do {_, name} -> [name]; _ -> [] end), else: []
+    own ++ Enum.flat_map(Map.values(n), &method_requires(&1, within))
+  end
+
+  defp method_requires(l, within) when is_list(l), do: Enum.flat_map(l, &method_requires(&1, within))
+  defp method_requires(_, _), do: []
+
+  defp defined_names(%{"type" => t, "constant_path" => cp} = n, path) when t in ["class_node", "module_node"] do
+    path = path ++ [RuBEAM.Compiler.Namespaces.path_name(cp) || "?"]
+    [Enum.join(path, "::") | Enum.flat_map((n["body"] || %{})["body"] || [], &defined_names(&1, path))]
+  end
+
+  defp defined_names(_, _), do: []
+
   defp expand_one(st, file, load_path, seen) do
-      st = only_file(st, file)
+      st = st0 = only_file(st, file)
 
       case required(st) do
         nil ->
@@ -234,8 +270,10 @@ defmodule RuBEAM.Loader do
               {[st], seen}
 
             {st, reqs} ->
+              {later, reqs} = Enum.split_with(reqs, &needs_first?(&1, st0, file, load_path))
               {loaded, seen} = expand_stmts(reqs, file, load_path, seen)
-              {loaded ++ [st], seen}
+              {after_it, seen} = expand_stmts(later, file, load_path, seen)
+              {loaded ++ [st | after_it], seen}
           end
 
         {kind, name} ->
@@ -754,7 +792,9 @@ defmodule RuBEAM.Loader do
     with %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]} <- c["arguments"],
          %{} = blk <- c["block"] do
       key = {:rubeam_hook_consts, hook}
-      Process.put(key, Enum.uniq(load_time_consts(blk, [], lex) ++ Process.get(key, [])))
+      # (a hook within it may have run already, and its block runs at once too:
+      # Active Job's railtie names its serializers in :active_job's :action_controller)
+      Process.put(key, Enum.uniq(load_time_consts(blk, [], lex) ++ load_time_consts(ran_hooks(blk), [], lex) ++ Process.get(key, [])))
     end
 
     load_time_consts([c["receiver"], c["arguments"]], acc, lex)
@@ -793,6 +833,12 @@ defmodule RuBEAM.Loader do
   defp load_time_consts(%{} = node, acc, lex), do: Enum.reduce(node, acc, fn {_, v}, acc -> load_time_consts(v, acc, lex) end)
   defp load_time_consts(list, acc, lex) when is_list(list), do: Enum.reduce(list, acc, &load_time_consts(&1, &2, lex))
   defp load_time_consts(_, acc, _), do: acc
+
+  # the same code, its `on_load` blocks as if run there
+  defp ran_hooks(%{"type" => "call_node", "name" => "on_load"} = c), do: ran_hooks(%{c | "name" => "__ran"})
+  defp ran_hooks(%{} = n), do: Map.new(n, fn {k, v} -> {k, ran_hooks(v)} end)
+  defp ran_hooks(l) when is_list(l), do: Enum.map(l, &ran_hooks/1)
+  defp ran_hooks(x), do: x
 
   defp seen_key({:shim, _}, name), do: "shim:" <> name
   defp seen_key(path, _), do: path
