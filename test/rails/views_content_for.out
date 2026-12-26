@@ -1,0 +1,15 @@
+200
+<head><meta name="reload">  <meta name="room" content="2">
+</head>
+<nav>a &amp; b<b>bold</b>[from a partial x][from a partial 1][from a partial 2]</nav>
+<aside><i>side</i></aside>
+false
+<main>part
+
+part
+part
+
+
+<p>74</p>
+</main>
+<footer>second</footer>
