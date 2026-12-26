@@ -2297,6 +2297,13 @@ defmodule RuBEAM.Builtins do
   defp string(s, :upcase, _, [], _, _), do: String.upcase(s)
   defp string(s, :downcase, _, [], _, _), do: String.downcase(s)
   defp string(s, :capitalize, _, [], _, _), do: String.capitalize(s)
+  defp string(s, :downcase, _, [{:sym, "fold"}], _, _), do: :string.casefold(s)
+  defp string(s, :downcase, _, [{:sym, "ascii"}], _, _), do: String.downcase(s, :ascii)
+  defp string(s, :upcase, _, [{:sym, "ascii"}], _, _), do: String.upcase(s, :ascii)
+  defp string(s, :capitalize, _, [{:sym, "ascii"}], _, _), do: String.capitalize(s, :ascii)
+  defp string(_, n__m, _, [{:sym, "fold"}], _, _) when n__m in [:upcase, :capitalize, :swapcase], do: err("ArgumentError", "option :fold only allowed for downcasing")
+  defp string(_, n__m, _, [{:sym, o}], _, _) when n__m in [:downcase, :upcase, :capitalize, :swapcase] and o not in ["ascii", "turkic", "lithuanian"],
+    do: err("ArgumentError", "invalid option")
   # (characters are codepoints, as in Ruby, not Elixir's graphemes; whitespace
   # is ASCII and NUL: RuBEAM.Str)
   defp string(s, :reverse, _, [], _, _), do: RuBEAM.Str.reverse(s)

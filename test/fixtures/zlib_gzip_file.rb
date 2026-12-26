@@ -67,3 +67,9 @@ class Few < Names; end
 names = Names.new
 names << "a" << "b"
 p Few.new(names).shout, Few.new(names).class, Array.new(names)
+
+# (as Active Support's SafeBuffer: its to_s is itself)
+class Buffer < String
+  def to_s = self
+end
+p Zlib.gunzip(Zlib.gzip(Buffer.new("safe"))), Zlib.crc32(Buffer.new("safe")), Zlib::GzipWriter.new(StringIO.new).write(Buffer.new("safe"))

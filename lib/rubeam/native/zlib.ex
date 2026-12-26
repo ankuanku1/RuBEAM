@@ -6,7 +6,7 @@ defmodule RuBEAM.Native.Zlib do
 
     try do
       :ok = :zlib.deflateInit(z, level(level))
-      out = :zlib.deflate(z, data, :finish)
+      out = :zlib.deflate(z, bytes(data), :finish)
       :zlib.deflateEnd(z)
       IO.iodata_to_binary(out)
     after
@@ -16,7 +16,7 @@ defmodule RuBEAM.Native.Zlib do
 
   def inflate(data) do
     try do
-      IO.iodata_to_binary(:zlib.uncompress(data))
+      IO.iodata_to_binary(:zlib.uncompress(bytes(data)))
     rescue
       ErlangError -> RuBEAM.RubyError.raise!("Zlib::DataError", "incorrect header check")
     end
@@ -28,7 +28,7 @@ defmodule RuBEAM.Native.Zlib do
     try do
       # window bits 31: a gzip wrapper
       :ok = :zlib.deflateInit(z, level(level), :deflated, 31, 8, :default)
-      out = :zlib.deflate(z, data, :finish)
+      out = :zlib.deflate(z, bytes(data), :finish)
       :zlib.deflateEnd(z)
       IO.iodata_to_binary(out)
     after
@@ -38,7 +38,7 @@ defmodule RuBEAM.Native.Zlib do
 
   def gunzip(data) do
     try do
-      IO.iodata_to_binary(:zlib.gunzip(data))
+      IO.iodata_to_binary(:zlib.gunzip(bytes(data)))
     rescue
       ErlangError -> RuBEAM.RubyError.raise!("Zlib::GzipFile::Error", "not in gzip format")
     end
@@ -52,12 +52,16 @@ defmodule RuBEAM.Native.Zlib do
   end
 
   def deflate_part(z, data, flush),
-    do: z |> :zlib.deflate(data, case(flush, do: (0 -> :none; 3 -> :full; 4 -> :finish; _ -> :sync))) |> IO.iodata_to_binary()
+    do: z |> :zlib.deflate(bytes(data), case(flush, do: (0 -> :none; 3 -> :full; 4 -> :finish; _ -> :sync))) |> IO.iodata_to_binary()
 
   def close_stream(z), do: (:zlib.close(z); nil)
 
-  def crc32(data, crc), do: :erlang.crc32(crc, data)
-  def adler32(data, adler), do: :erlang.adler32(adler, data)
+  def crc32(data, crc), do: :erlang.crc32(crc, bytes(data))
+  def adler32(data, adler), do: :erlang.adler32(adler, bytes(data))
+
+  # (a SafeBuffer's to_s is itself: a page Rack::Deflater compresses)
+  defp bytes(%RuBEAM.Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
+  defp bytes(s), do: s
 
   defp level(nil), do: :default
   defp level(-1), do: :default
