@@ -60,6 +60,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also
   one loaded later.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
+- A StringIO is a value: an object given one (`Zlib::GzipWriter.new(io)`) writes to a copy of its own. Take the
+  result from what gives it back (`gz.finish.string`).
+- In an included module's plain `def self.included(base)`, only calls on `base` and `base.class_eval` run. Other
+  statements there are skipped, without a message. (`included do` of a concern runs all of it.)
 - `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
   raise. `rubyzip`, `jwt` and `web-push` load; reading and writing archives, and signing, don't work yet.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`

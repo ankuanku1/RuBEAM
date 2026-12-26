@@ -71,6 +71,8 @@ route. It boots through railties' initializers. What railties needs that a scrip
 - **An engine's helpers** (`helper Turbo::Engine.helpers`): the modules of its `app/helpers` are named when
   compiling, and every view has them. `module ::X … end` in an initializer is defined before it runs
   (`test/rails/railtie_engine_helpers.rb`).
+- **An engine's controllers** are loaded when a route names them (`"active_storage/blobs/redirect#show"`, also in
+  `scope module: …`). Development's `/rails/info` pages aren't.
 - **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
   something are reopenings of the class that runs them, placed after its definition (`Lower`).
   Cookies, flash and the permissions policy reach `ActionDispatch::Request` so. A hook in an `initializer` or
@@ -352,6 +354,15 @@ view method that calls the controller, and so do the flash types (`alert`, `noti
 `add_flash_types`). A controller's layout is found by a method reading
 `layout`, its conditions and the implied name, instead of one generated per class.
 
+What Rails' own concerns and gems' lend the views in an `included` block is there too: a form's and
+`csrf_meta_tags`' authenticity token, `content_security_policy_nonce` (`test/rails/view_controller_helpers.rb`).
+A form's builder is a holder, so a `file_field` in it makes the form multipart.
+
+The policy headers are written by middlewares, from what the controller put in its request: its policy, its nonce,
+and itself, for procs that ask it. `env` is a value, so a middleware that reads something after the call puts an
+`ActionDispatch::LeftEnv` there before it, and the controller leaves its own `env` in that. The policies are holders,
+and `RequestId` gives the app the `env` with the id (`test/rails/railtie_responses.rb`).
+
 The flash is a holder (`shims/patches/action_dispatch/middleware/flash.after.rb`), so what a
 controller puts in it is what the view and the session see (`test/rails/flash_types.rb`). Methods
 from `class_eval`'d text keep the visibility the text gives them (`private def x`), and a class method can give it to
@@ -397,6 +408,8 @@ by one. Each has a script in `test/rails/` that prints what CRuby does:
   back, replacing, purging and signed ids. Untested: variants, previews, direct uploads and the
   other services.
 - **Action Text** (`action_text_fragments`): fragments. The rich text model is untested.
+- **Propshaft** (`shims/patches/propshaft/railtie.after.rb`): the application's `Assembly` and its load path are
+  holders, published once the settings are complete, with the manifest read or the files listed.
 - **Action Cable** (`cable_basics`, `test/cable/run.sh`): connections and channels over WebSockets:
   streams, actions, rejections, `periodically`, `remote_connections`, `ActionCable.server.restart`. What
   clients hear is compared with what they hear from Puma. Each WebSocket is a BEAM process

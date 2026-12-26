@@ -152,7 +152,7 @@ Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
   is UTF-8 by itself (`/x/u`, `/é/`, `/\u00e9/`) raises there in CRuby. Here it does too, except where
   a simple pattern is matched without PCRE (`/é/`, `/[é]+/`): that looks for the bytes of `é`
 - `$~`, `$1…`, `` $` ``, `$'` are frame-local as in Ruby: a compiled method that can match saves and
-  restores its caller's last match; methods without regexps pay nothing. Nor does a method that never
+  restores its caller's last match, and one that asks for the match has none until it matches; methods without regexps pay nothing. Nor does a method that never
   asks for the match (ZRuby's idea) and only tests literals: `s =~ /x/`, `!~`, `===`, `match` and
   `when /x/` then make no match data (`Compiler.quiet_match`; `if s =~ /json; (\w+)/` 686 -> 428 ns,
   what `match?` takes, a `case` of two regexps 1,049 -> 730 ns). `=~`, `===` and `match` of String and

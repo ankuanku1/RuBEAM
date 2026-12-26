@@ -42,6 +42,7 @@ defmodule RuBEAM.Loader do
   defp do_expand(ast, file, load_path) do
     Process.put(:rubeam_load_path, load_path)
     Process.delete(:rubeam_app_root)
+    Process.put(:rubeam_main_classes, ast |> body() |> class_names())
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
@@ -706,7 +707,9 @@ defmodule RuBEAM.Loader do
   # class of the program (`NotesController.action(:index).call(env)`) may need
   # whatever library they name: ActionView, rendering
   defp main_uses(stmts) do
-    own = for %{"type" => t, "name" => n} = st when t in ["class_node", "module_node"] <- stmts, own_statement?(st), into: MapSet.new(), do: n
+    # (those only its own file defines: not a reopened String, or `module Rails`)
+    all = class_names(stmts)
+    own = for {n, k} <- Process.get(:rubeam_main_classes, %{}), all[n] == k, into: MapSet.new(), do: n
 
     uses =
       for {:uses, u, j} <- statement_uses(stmts, 0), st = Enum.at(stmts, j) do
@@ -726,6 +729,8 @@ defmodule RuBEAM.Loader do
 
     Enum.reverse(all)
   end
+
+  defp class_names(stmts), do: for(%{"type" => t, "name" => n} when t in ["class_node", "module_node"] <- stmts, do: n) |> Enum.frequencies()
 
   defp merge_uses(a, b), do: Map.merge(a, b, fn _, x, y -> MapSet.union(x, y) end)
 
@@ -1344,7 +1349,10 @@ defmodule RuBEAM.Loader do
     module =
       Enum.find_value(args, "", fn
         %{"type" => "keyword_hash_node", "elements" => els} ->
-          Enum.find_value(els, fn e -> with %{"key" => %{"unescaped" => "module"}, "value" => %{"unescaped" => m}} when is_binary(m) <- e, do: m <> "/" end)
+          Enum.find_value(els, fn
+            %{"key" => %{"unescaped" => "module"}, "value" => %{"unescaped" => m}} when is_binary(m) -> m <> "/"
+            _ -> nil
+          end)
 
         _ ->
           nil
