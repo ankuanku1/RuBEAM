@@ -172,7 +172,7 @@ defmodule RuBEAM.Regexp do
   end
 
   defp translate(src) do
-    src = src |> String.replace("\\h", "[0-9a-fA-F]") |> posix() |> boundaries() |> unicode_escapes()
+    src = src |> hex_digits() |> classes() |> posix() |> boundaries() |> unicode_escapes()
     # Ruby: once a regexp has named groups, plain (...) groups don't capture
     src = if String.contains?(src, "(?<") and Regex.match?(~r/\(\?<[a-zA-Z_]/, src), do: uncapture(src), else: src
 
@@ -180,6 +180,73 @@ defmodule RuBEAM.Regexp do
       "(?" <> String.replace(on, "m", "s") <> if(off != "", do: "-" <> String.replace(off, "m", "s"), else: "")
     end)
   end
+
+  # Ruby's \h and \H are hex digits (PCRE's: horizontal space)
+  defp hex_digits(src) do
+    if String.contains?(src, ["\\h", "\\H"]) do
+      Regex.replace(~r/\\(.)/su, src, fn _, "h" -> "[0-9a-fA-F]"; _, "H" -> "[^0-9a-fA-F]"; all, _ -> all end)
+    else
+      src
+    end
+  end
+
+  # A class in a class (`[a-z[0-9]]`, either) and an intersection
+  # (`[a-z&&[^aeiou]]`, both), which PCRE hasn't: `(?:[a-z]|[0-9])` and
+  # `(?:(?=[a-z])[^aeiou])`. A class with neither is left as it's written.
+  defp classes(src) do
+    if String.contains?(src, "[") and Regex.match?(~r/&&|\[[^\]]*\[(?!:)/s, src), do: classes(src, []), else: src
+  end
+
+  defp classes(<<"\\", c::utf8, rest::binary>>, acc), do: classes(rest, [acc, "\\", <<c::utf8>>])
+
+  defp classes(<<"[", rest::binary>> = src, acc) do
+    case class(rest) do
+      {parts, neg, rest} -> classes(rest, [acc, one_class(parts, neg)])
+      # (not closed: for PCRE to say)
+      nil -> IO.iodata_to_binary([acc, src])
+    end
+  end
+
+  defp classes(<<c::utf8, rest::binary>>, acc), do: classes(rest, [acc, <<c::utf8>>])
+  defp classes(<<>>, acc), do: IO.iodata_to_binary(acc)
+
+  # after its `[`: {[{its text, the classes in it}, …] (one for each side of a `&&`), negated?, the rest}
+  defp class(<<"^", rest::binary>>), do: with({parts, _, rest} <- class(rest), do: {parts, true, rest})
+  defp class(<<"]", rest::binary>>), do: class(rest, "\\]", [], [])
+  defp class(src), do: class(src, "", [], [])
+
+  defp class(<<"]", rest::binary>>, text, inner, parts), do: {Enum.reverse([{text, Enum.reverse(inner)} | parts]), false, rest}
+  defp class(<<"&&", rest::binary>>, text, inner, parts), do: class(rest, "", [], [{text, Enum.reverse(inner)} | parts])
+
+  defp class(<<"[:", rest::binary>> = src, text, inner, parts) do
+    case Regex.run(~r/\A\[:\^?[a-z]+:\]/, src) do
+      [name] -> class(binary_part(src, byte_size(name), byte_size(src) - byte_size(name)), text <> name, inner, parts)
+      nil -> nested(":" <> rest, text, inner, parts)
+    end
+  end
+
+  defp class(<<"[", rest::binary>>, text, inner, parts), do: nested(rest, text, inner, parts)
+  defp class(<<"\\", c::utf8, rest::binary>>, text, inner, parts), do: class(rest, <<text::binary, "\\", c::utf8>>, inner, parts)
+  defp class(<<c::utf8, rest::binary>>, text, inner, parts), do: class(rest, <<text::binary, c::utf8>>, inner, parts)
+  defp class(_, _, _, _), do: nil
+
+  defp nested(rest, text, inner, parts) do
+    with {p, neg, rest} <- class(rest), do: class(rest, text, [one_class(p, neg) | inner], parts)
+  end
+
+  defp one_class([{text, []}], neg), do: "[#{if neg, do: "^"}#{text}]"
+  defp one_class(parts, true), do: "(?:(?!#{one_class(parts, false)})[\\s\\S])"
+  defp one_class([part], false), do: either(part)
+
+  defp one_class(parts, false) do
+    {seen, [last]} = Enum.split(parts, -1)
+    "(?:#{Enum.map_join(seen, &"(?=#{either(&1)})")}#{either(last)})"
+  end
+
+  defp either({"", []}), do: "(?!)"
+  defp either({text, []}), do: "[#{text}]"
+  defp either({"", inner}), do: "(?:#{Enum.join(inner, "|")})"
+  defp either({text, inner}), do: "(?:[#{text}]|#{Enum.join(inner, "|")})"
 
   # Ruby's POSIX bracket classes are Unicode-aware; PCRE's (without UCP) are ASCII
   @posix %{

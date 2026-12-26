@@ -1047,6 +1047,13 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  # `mod.define_method(name) { … }`: the same for another class or module. (As an
+  # ordinary block, its `self` would be the one it's written in: a call in it,
+  # `update!(…)`, would go to the class whose method makes it.)
+  defp walk(%{"type" => "call_node", "name" => "define_method", "receiver" => %{} = r, "block" => %{"type" => "block_node"} = b,
+              "arguments" => %{"arguments" => [name_node]}} = c, owner),
+    do: dm_register("__define_method", walk(r, owner), name_node, b, c["line"], owner)
+
   # `klass.define_singleton_method("before_#{cb}") do |*args, &block| … end`
   # (ActiveModel's define_model_callbacks): the same, registered in the
   # receiver's singleton table

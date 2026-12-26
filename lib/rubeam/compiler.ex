@@ -5933,9 +5933,10 @@ defmodule RuBEAM.Compiler do
   defp self_block?(body, ctx),
     do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body))) and not calls_super?(body)
 
-  # a lambda made in a class method is kept, and may run on another self that has
-  # the class's methods too: has_one_attached's `-> { where(name: name) }` runs on
-  # a relation. As one in a class body, it's compiled for both
+  # a lambda or `proc { … }` made in a class method is kept, and may run on another
+  # self that has the class's methods too: has_one_attached's `-> { where(name: name) }`
+  # runs on a relation, and `scope`'s `proc { all._exec_scope(…) }` on a subclass.
+  # As one in a class body, it's compiled for both
   defp made_to_keep(%{kind: :class} = ctx, true), do: %{ctx | method: nil}
   defp made_to_keep(ctx, _), do: ctx
 
@@ -6280,8 +6281,8 @@ defmodule RuBEAM.Compiler do
 
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter
-      self_block?(b["body"], made_to_keep(ctx, lambda?)) ->
-        sf = self_block_fun(b, bind, args, made_to_keep(bctx, lambda?), lambda?)
+      self_block?(b["body"], made_to_keep(ctx, lambda? or b["__proc"] == true)) ->
+        sf = self_block_fun(b, bind, args, made_to_keep(bctx, lambda? or b["__proc"] == true), lambda?)
         {quote(do: %RuBEAM.Proc{lambda: unquote(lambda?), params: unquote(params), body: {:self_compiled, unquote(f), unquote(sf)}}), ctx}
 
       lambda? ->
@@ -7192,7 +7193,7 @@ defmodule RuBEAM.Compiler do
         {quote(do: rb_blk != nil), ctx}
 
       name in ["lambda", "proc"] and match?(%{"type" => "block_node"}, n["block"]) ->
-        c_block(n["block"], ctx, name == "lambda")
+        c_block(Map.put(n["block"], "__proc", true), ctx, name == "lambda")
 
       # in a class method (boot code): a call on the class (`include Module.new`)
       name in ["include", "private"] and ctx.kind == :class ->

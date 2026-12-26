@@ -194,6 +194,9 @@ take turns (see `performance.md`). `Thread` is a BEAM process (`test/rails/ar_po
 pool). Not supported: async queries, `pin_connection!`; a `Queue` is a value, so pushes from another
 thread aren't seen.
 
+**`enum`** works as in Rails (`ar_enum.rb`): predicates, `failed!`, scopes, prefixes, validation and
+conflicts. Its methods are made as the program starts (`shims/patches/active_record/enum.after.rb`).
+
 **Objects with identity.** A few Rails objects (a connection, a request, a route set) are shared by
 everyone who holds them. `include RuBEAM::Holder` keeps such an object's state in the process
 instead of in the value; `publish` makes it readable from every process. A run of ivar writes of plain

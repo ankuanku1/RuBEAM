@@ -1528,6 +1528,18 @@ defmodule RuBEAM.Runtime do
     {nil, c2, if(c2 === coll, do: :same, else: :mutated)}
   end
 
+  # (no writer answered either: method_missing makes the value, a relation its
+  # model's scope, `all.failed.to_sql`)
+  defp through_missing(env, outer, writer, new, kind, m) do
+    {_, o2, k} = mutating(env, outer, writer, [new], nil, nil)
+    {nil, o2, k}
+  rescue
+    e in RuBEAM.RubyError ->
+      if match?(%Obj{class: "NoMethodError"}, e.value) and String.contains?(to_string(e.value.ivars[:"@message"]), "'#{writer}'"),
+        do: if(kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m)),
+        else: reraise(e, __STACKTRACE__)
+  end
+
   # `x.r.m(...)` changed the value x.r returned: store it back into the
   # attribute / memoized ivar behind the reader. (Not through an `r=` writer:
   # a computed reader's writer may do something else entirely — Nokogiri's
@@ -1577,8 +1589,7 @@ defmodule RuBEAM.Runtime do
         if kind == :maybe and I.call(outer, r, [], nil, nil, env) === new do
           {nil, outer, :same}
         else
-          {_, o2, k} = mutating(env, outer, r <> "=", [new], nil, nil)
-          {nil, o2, k}
+          through_missing(env, outer, r <> "=", new, kind, m)
         end
 
       # (a writer of its own, `def children=`, isn't called: it may do more than

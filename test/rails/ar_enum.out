@@ -1,0 +1,59 @@
+{"pending" => 0, "processing" => 1, "completed" => 2, "failed" => 3}
+{"low" => "low", "mid" => "mid", "high" => "high"}
+["role", "status", "level", "phase", "size"]
+["role", "status", "level", "phase", "size"]
+3
+"pending"
+true
+false
+false
+"member"
+false
+nil
+false
+"failed"
+true
+true
+"failed"
+3
+false
+"completed"
+true
+["failed", "completed"]
+true
+"processing"
+true
+true
+true
+true
+false
+{"id" => 1, "title" => "forgiven", "type" => nil, "status" => "processing", "level" => "high", "role" => "bot", "phase" => "in progress", "size" => nil}
+true
+true
+["b"]
+[]
+["forgiven"]
+["b"]
+1
+1
+"SELECT \"tasks\".* FROM \"tasks\" WHERE \"tasks\".\"status\" = 3"
+"SELECT \"tasks\".* FROM \"tasks\" WHERE \"tasks\".\"status\" IS NOT 3"
+[["forgiven", "processing"], ["b", "failed"]]
+"failed"
+{"processing" => 1, "failed" => 1}
+["high", "mid"]
+"b"
+true
+SELECT "tasks".* FROM "tasks" WHERE "tasks"."type" = 'Chore' AND "tasks"."status" = 3
+SELECT "tasks".* FROM "tasks" WHERE "tasks"."type" = 'Chore' AND "tasks"."status" IS NOT 3
+SELECT "tasks".* FROM "tasks" WHERE "tasks"."type" = 'Chore' AND "tasks"."status" IN (0, 1)
+SELECT "tasks".* FROM "tasks" WHERE "tasks"."type" = 'Chore' AND "tasks"."status" IS NOT 3
+false
+["Size is not included in the list"]
+true
+false
+ArgumentError: 'nope' is not a valid status. Valid values are: "pending", "processing", "completed", "failed"
+ArgumentError: You tried to define an enum named "role" on the model "Task", but this will generate an instance method "save!", which is already defined by Active Record.
+ArgumentError: Enum values [] must not be empty.
+ArgumentError: invalid option(s): :_prefix. Valid options are: :prefix, :suffix, :scopes, :default, :instance_methods, and :validate.
+ArgumentError: You tried to define an enum named "role" on the model "Task", but this will generate an instance method "failed?", which is already defined by another enum.
