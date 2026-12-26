@@ -541,11 +541,15 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 - **Short reads.** Finding a row by its id takes SQLite about 1 µs, and waking a dirty scheduler for it 5-20. A
   SELECT now starts on the scheduler its process is on (`read_step`, added to exqlite by `patches/exqlite.patch`,
-  which `mix.exs` applies). It goes to a dirty one, from its first row, when it uses up its budget (about 4,000 of
-  SQLite's opcodes; the statement goes there directly from then on), when the database is locked, when another
-  process is using the connection, or when the statement can write. After 0.2 ms it hands back the rows it has, and a
-  dirty scheduler reads the rest. What the budget can't see is a slow disk: a page SQLite reads from it holds up the
-  other processes on that scheduler. The call alone, µs, median and slowest tenth, 3,000 of each interleaved
+  which `mix.exs` applies). It goes to a dirty one, from its first row, when it isn't
+  done after 0.2 ms (the statement's next 64 runs then go there directly), when the database is locked, when another
+  process is using the connection, or when the statement can write. If it has rows by then, it hands those back, and
+  a dirty scheduler reads the rest. The clock is read after each row and every 20 of SQLite's opcodes, because each
+  opcode may wait for the disk. Counting opcodes instead (4,000 at first) let a sum over 100 pages that weren't in
+  memory hold a scheduler for 21 ms, and an unindexed scan of rows that were for 8. With the clock, neither did for
+  1 ms (1.2 GB database, each run on a copy the system had no pages of, load average 10-21). What the clock can't
+  interrupt is one slow read from the disk, about 0.1 ms on this laptop's SSD and more on a network disk, or one slow
+  opcode, such as sorting many rows. The call alone, µs, median and slowest tenth, 3,000 of each interleaved
   (load average 20-45):
 
   | | dirty | here |
