@@ -96,6 +96,8 @@ x-version: "0"
 x-xss-protection: "0"
 [&quot;/notes/1&quot;, &quot;http://localhost/notes&quot;, &quot;/notes/2?a=1&quot;, true, false, true]
 36
+:rich
+true
 ActionCable::SubscriptionAdapter::Notes
 notes: {"a":1}
 ActionDispatch::Static

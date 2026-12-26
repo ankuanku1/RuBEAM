@@ -18,5 +18,20 @@ module Responses
       .tap { |logger| logger.formatter = PlainFormatter.new }
       .then { |logger| ActiveSupport::TaggedLogging.new(logger) }
     config.log_level = :warn
+
+    # (Lexxy's engine: an initializer it has only with a new enough Rails, and
+    # a short name for the settings it changes)
+    config.notes = ActiveSupport::OrderedOptions.new
+    config.notes.kinds = ActiveSupport::InheritableOptions.new(plain: {})
+    if Rails.respond_to?(:application)
+      initializer "notes.kind" do |app|
+        notes = app.config.notes
+
+        unless notes.kinds.key?(:rich)
+          notes.kinds[:rich] = {}
+          notes.kind = :rich
+        end
+      end
+    end
   end
 end

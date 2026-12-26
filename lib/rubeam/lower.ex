@@ -199,6 +199,11 @@ defmodule RuBEAM.Lower do
     do: %{n | "body" => config_names(b, path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"])}
 
   defp config_names(%{"type" => "statements_node", "body" => b} = n, path), do: %{n | "body" => config_names(b, path)}
+
+  # (an initializer an engine has only `if` a library does something: Lexxy's)
+  defp config_names(%{"type" => t} = n, path) when t in ["if_node", "unless_node", "else_node"],
+    do: Map.new(n, fn {k, v} -> {k, if(k in ["statements", "subsequent", "else_clause"], do: config_names(v, path), else: v)} end)
+
   defp config_names(l, path) when is_list(l), do: Enum.map(l, &config_names(&1, path))
   defp config_names(n, _), do: n
 

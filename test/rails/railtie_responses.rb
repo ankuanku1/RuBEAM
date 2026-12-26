@@ -13,6 +13,7 @@ request = Rack::MockRequest.new(Rails.application)
 end
 
 p request.get("/notes", "HTTP_HOST" => "localhost")["x-request-id"].size
+p Rails.application.config.notes.kind, Rails.application.config.notes.kinds.key?(:rich)
 p ActionCable.server.pubsub.class
 ActionCable.server.broadcast("notes", { a: 1 })
 puts Rails.application.middleware.map(&:name)

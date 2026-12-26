@@ -3518,7 +3518,7 @@ defmodule RuBEAM.Builtins do
     do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> I.call_block(blk, [[k, v]], env) end))}
 
   defp hsh({:hash, p}, :invert, _, [], _, _), do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> [v, k] end))}
-  defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, Enum.filter(p, fn {k, _} -> Equal.member?(k, ks) end)}
+  defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, for(k <- Enum.uniq(ks), pair <- [Values.h_find(p, k)], pair != nil, do: pair)}
   defp hsh({:hash, p}, :except, _, ks, _, _), do: {:hash, Enum.reject(p, fn {k, _} -> Equal.member?(k, ks) end)}
   defp hsh({:hash, p}, :compact, _, [], _, _), do: {:hash, Enum.reject(p, fn {_, v} -> v == nil end)}
   defp hsh({:hash, _} = h, :"==", _, [{:hash, _} = o], _, env), do: Equal.same?(h, o, env)
