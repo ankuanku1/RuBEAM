@@ -203,6 +203,8 @@ defmodule RuBEAM.Builtins do
   defp k("at_exit", [], blk, _) when blk != nil, do: {:ok, RuBEAM.AtExit.add(blk)}
   defp k("exit", args, _, _), do: throw({:rubeam_exit, List.first(args) || 0})
 
+  defp k(f, [%Obj{ivars: %{__value__: s}} | rest], blk, env) when f in ["Integer", "Float", "Rational"] and is_binary(s), do: k(f, [s | rest], blk, env)
+
   defp k("Integer", [s], _, _) when is_binary(s) do
     case Integer.parse(String.trim(s)) do
       {n, ""} -> {:ok, n}
@@ -717,7 +719,7 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  def mutate(s, :prepend, _, xs, _, _) when is_binary(s), do: (n = Enum.join(xs) <> s; {n, n})
+  def mutate(s, :prepend, _, xs, _, _) when is_binary(s), do: (n = Enum.join(RuBEAM.CoreArgs.plain(xs)) <> s; {n, n})
 
   def mutate(a, :"[]=", _, [i, v], _, _) when is_list(a) and is_integer(i), do: {v, set_at(a, i, v)}
   def mutate(a, :pop, _, [], _, _) when is_list(a), do: {List.last(a), Enum.drop(a, -1)}
@@ -1371,6 +1373,11 @@ defmodule RuBEAM.Builtins do
   end
 
   def call(_self, :throw, _, [tag | rest], _blk, _env), do: throw({:rubeam_throw, tag, List.first(rest)})
+
+  def call({:class, "Regexp"}, name__m, name, [_ | _] = args, blk, env) do
+    args = with [l] when is_list(l) <- args, do: [RuBEAM.CoreArgs.plain(l)]
+    klass("Regexp", name__m, name, RuBEAM.CoreArgs.plain(args), blk, env)
+  end
 
   def call({:class, c}, name__m, name, args, blk, env), do: klass(c, name__m, name, args, blk, env)
   def call({:io, dev} = io, _name__m, name, args, blk, env), do: io(io, dev, name, args, blk, env)
@@ -2379,6 +2386,20 @@ defmodule RuBEAM.Builtins do
     Enum.each(string(s, :lines, "lines", args, nil, env), &yield1(blk, &1, env))
     s
   end
+
+  defp string(s, :each_line, n, [sep], blk, env) when is_binary(sep) and sep != "", do: string(s, :each_line, n, [sep, {:hash, []}], blk, env)
+
+  defp string(s, :each_line, _, [sep, {:hash, kw}], blk, env) when is_binary(sep) and sep != "" do
+    {last, ended} = s |> :binary.split(sep, [:global]) |> List.pop_at(-1)
+    chomp? = t?(elem(Values.h_find(kw, {:sym, "chomp"}) || {nil, nil}, 1))
+    lines = Enum.map(ended, &if(chomp?, do: &1, else: &1 <> sep)) ++ if(last == "", do: [], else: [last])
+    if blk, do: (Enum.each(lines, &yield1(blk, &1, env)); s), else: lines
+  end
+
+  # (a String is a pattern here, for scan the text itself)
+  defp string(s, n__m, n, [o | rest], blk, env) when n__m in [:match, :match?] and is_binary(o), do: call(s, n__m, n, [RuBEAM.Regexp.new(o) | rest], blk, env)
+  defp string(s, :scan, n, [o], blk, env) when is_binary(o), do: call(s, :scan, n, [RuBEAM.Regexp.new(Regex.escape(o))], blk, env)
+
   # (nil and " " split on runs of ASCII whitespace, as Ruby does: not on
   # U+3000 or a no-break space, which String.split/1 took for whitespace too)
   defp string(s, :split, _, [], _, _), do: awk_split(s, 0)
@@ -2440,10 +2461,10 @@ defmodule RuBEAM.Builtins do
   end
 
   defp string(s, :between?, _, [lo, hi], _, env), do: I.compare(s, lo, env) >= 0 and I.compare(s, hi, env) <= 0
-  defp string(s, :start_with?, _, os, _, _), do: String.starts_with?(s, os)
+  defp string(s, :start_with?, _, os, _, _), do: String.starts_with?(s, RuBEAM.CoreArgs.plain(os))
   defp string(s, :delete_prefix, _, [p], _, _), do: (if String.starts_with?(s, p), do: binary_part(s, byte_size(p), byte_size(s) - byte_size(p)), else: s)
   defp string(s, :delete_suffix, _, [p], _, _), do: (if String.ends_with?(s, p), do: binary_part(s, 0, byte_size(s) - byte_size(p)), else: s)
-  defp string(s, :end_with?, _, os, _, _), do: String.ends_with?(s, os)
+  defp string(s, :end_with?, _, os, _, _), do: String.ends_with?(s, RuBEAM.CoreArgs.plain(os))
   defp string(s, :empty?, _, [], _, _), do: s == ""
 
   defp string(s, :index, _, [o], _, _) do
@@ -2627,6 +2648,7 @@ defmodule RuBEAM.Builtins do
   end
 
   defp string(s, :casecmp?, _, [o], _, _) when is_binary(o), do: String.downcase(s) == String.downcase(o)
+  defp string(s, n__m, n, [%Obj{ivars: %{__value__: o}}], blk, env) when n__m in [:casecmp, :casecmp?] and is_binary(o), do: string(s, n__m, n, [o], blk, env)
   defp string(_s, n__m, _n, [_], _, _) when n__m in [:casecmp, :casecmp?], do: nil
 
   # inspect, with non-ASCII characters as \uXXXX
@@ -3042,7 +3064,7 @@ defmodule RuBEAM.Builtins do
 
   # pack: codepoints (U) and bytes (C/c); the inverse of String#unpack
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["U*", "U"], do: for(c <- a, into: "", do: <<c::utf8>>)
-  defp arr(a, :pack, _, [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: RuBEAM.Pack.pack(a, fmt)
+  defp arr(a, :pack, _, [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: a |> RuBEAM.CoreArgs.plain() |> RuBEAM.Pack.pack(fmt)
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["C*", "c*", "C", "c"], do: for(c <- a, into: "", do: <<c::8>>)
   defp arr(a, :"&", _, [b], _, _), do: (inb = uniq_set(b); a |> Enum.filter(&uniq_in?(inb, &1)) |> uniq_list())
   defp arr(a, :"|", _, [b], _, _), do: uniq_list(a ++ b)
@@ -3401,6 +3423,9 @@ defmodule RuBEAM.Builtins do
     v = hsh(h, :"[]", "[]", [k], nil, env)
     if rest == [] or v == nil, do: v, else: I.call(v, "dig", rest, nil, nil, env)
   end
+
+  defp hsh({:hash, p}, n__m, _n, [%Obj{ivars: %{__value__: s}} = k], _, _) when n__m in [:key?, :has_key?, :include?, :member?] and is_binary(s),
+    do: Values.h_key?(p, k) or Values.h_key?(p, s)
 
   defp hsh({:hash, p}, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?], do: Values.h_key?(p, k)
   defp hsh({:hash, p}, n__m, _n, [v], _, env) when n__m in [:value?, :has_value?], do: Enum.any?(p, fn {_, x} -> same?(x, v, env) end)

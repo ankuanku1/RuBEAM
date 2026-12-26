@@ -1815,6 +1815,9 @@ defmodule RuBEAM.Runtime do
   def hash_merge(_pairs, other), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(other)} into Hash")
 
   # Block argument normalisation (procs are lenient; auto-splat a single array).
+  def plain_string(%Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
+  def plain_string(s), do: s
+
   def arg1([x | _]), do: x
   def arg1([]), do: nil
 

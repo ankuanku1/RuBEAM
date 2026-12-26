@@ -53,8 +53,12 @@ defmodule RuBEAM.CoreArgs do
   # whether the method is in the table)
   defp judge(r, name, args, env, again, otherwise) do
     class = Values.class_of(r)
+    plain = plain(args)
 
     case @table do
+      _ when plain !== args ->
+        again.(plain)
+
       %{{^class, ^name} => {takes, min, max, errors}} ->
         n = length(args)
         # (keywords arrive as a trailing Hash, which the count doesn't include)
@@ -75,6 +79,11 @@ defmodule RuBEAM.CoreArgs do
         otherwise.(false)
     end
   end
+
+  @doc "Strings of a class that extends String (a SafeBuffer), as a core method reads them: their text"
+  def plain(args), do: Enum.map(args, &plain1/1)
+  defp plain1(%Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
+  defp plain1(x), do: x
 
   # (of the errors a method with *args has, the last goes for the rest)
   defp for_all([_ | _] = errors, nil, n), do: errors ++ List.duplicate(List.last(errors), max(0, n - length(errors)))

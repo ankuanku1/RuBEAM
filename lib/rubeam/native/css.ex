@@ -70,6 +70,9 @@ defmodule RuBEAM.Native.CSS do
   defp compound("#" <> rest, c), do: (fn {id, r} -> compound(r, %{c | id: id}) end).(ident(rest))
   defp compound("." <> rest, c), do: (fn {cl, r} -> compound(r, %{c | classes: [cl | c.classes]}) end).(ident(rest))
 
+  # (Nokogiri takes XPath's `[@name=…]` too)
+  defp compound("[@" <> rest, c), do: compound("[" <> rest, c)
+
   defp compound("[" <> rest, c) do
     {name, rest} = ident(String.trim_leading(rest))
     rest = String.trim_leading(rest)

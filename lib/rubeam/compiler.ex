@@ -3984,6 +3984,17 @@ defmodule RuBEAM.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => "__native__", "block" => nil} = n, ctx) do
     {aq, nil, ctx} = c_args(n["arguments"], ctx)
 
+    # (`data.to_s`: a SafeBuffer's is itself, and a native takes its text)
+    aq =
+      if length(aq) == length(n["arguments"]["arguments"]) do
+        Enum.zip_with(aq, n["arguments"]["arguments"], fn
+          q, %{"type" => "call_node", "name" => "to_s", "arguments" => nil} -> quote(do: RT.plain_string(unquote(q)))
+          q, _ -> q
+        end)
+      else
+        aq
+      end
+
     with [{:sym, mod}, {:sym, fun} | rest] when is_binary(mod) and is_binary(fun) <- aq,
          {m, f} <- RuBEAM.Native.target(mod, fun, length(rest)) do
       {quote(do: unquote(m).unquote(f)(unquote_splicing(rest))), ctx}

@@ -1,0 +1,97 @@
+Regexp.union(S, "x"): /a|x/
+"zz".sub("z", S): "az"
+"a b".tr(S,"b"): "b b"
+"x".concat(S): "xa"
+"x".prepend(S): "ax"
+"aXb".split(S): ["", "Xb"]
+"ab".include?(S): true
+"ab".start_with?(S): true
+"ab".index(S): 0
+"ab".casecmp?(S): false
+"ab".delete(S): "b"
+"ab".count(S): 1
+"x".insert(0,S): "ax"
+["a",S].join(S): "aaa"
+"ab".center(5,S): "aabaa"
+"x".ljust(3,S): "xaa"
+"ab".partition(S): ["", "a", "b"]
+"ab".unpack(S): ["a"]
+"x".encode(S): Encoding::ConverterNotFoundError code converter not found (UTF-8 to a)
+format("%5s",S): "    a"
+format("%s",S): "a"
+S % []: "a"
+[S,"a"].sort: ["a", "a"]
+1.respond_to?(S): false
+1.send(S,2): NoMethodError undefined method 'a' for an instance of Integer
+ENV.fetch(S,1): 1
+ENV[S]: nil
+Time.at(0).utc.strftime(S): "a"
+Regexp.escape(S): "a"
+Regexp.new(S): /a/
+"b"=~Regexp.new(S): nil
+[S].pack("a*"): "a"
+S.to_sym: :a
+"ab".end_with?(S): false
+"ab".delete_prefix(S): "b"
+"ab".rjust(4,S): "aaab"
+"ab".rindex(S): 0
+"ab".gsub(S,S): "ab"
+"ab".squeeze(S): "ab"
+"ab".each_line(S).to_a: ["a", "b"]
+"ab"<=>S: 1
+"ab".eql?(S): false
+"ab".replace(S): "a"
+"ab".tr_s(S,S): "ab"
+"ab".rpartition(S): ["", "a", "b"]
+"ab"[S]: "a"
+"ab".byteindex(S): 0
+"ab".sum: 195
+{"a"=>1}.key?(S): true
+S.hash=="a".hash: true
+["a"].include?(S): true
+["a"].index(S): 0
+[S].uniq+["a"]: ["a", "a"]
+"a"===S: true
+S==="a": true
+case S when "a" then 1 end: 1
+"%s" % S: "a"
+"%s" % [S]: "a"
+"ab".chomp(S): "ab"
+"ab".ljust(5,S): "abaaa"
+"ab".upto(S).to_a.size: 0
+"ab".scan(S): ["a"]
+"ab".match?(S): true
+"ab".match(S).to_a: ["a"]
+"ab".slice(S): "a"
+"ab".byteslice(0,1): "a"
+"ab".then{S}: "a"
+Symbol===S.to_sym: true
+Comparable===S: true
+S.is_a?(String): true
+S.unpack("a"): ["a"]
+S+S: "aa"
+S*2: "aa"
+S.frozen?: false
+"ab".encode("UTF-8", undef: :replace, replace: S): "ab"
+Dir.exist?(S): false
+File.join(S,S): "a/a"
+File.dirname(S): "."
+"a".to_i(16): 10
+S.instance_variable_get("@a"): nil
+"ab".casecmp(S): 1
+"a".ord: 97
+Encoding.find("UTF-8").name: "UTF-8"
+"ab".start_with?("z",S): true
+true
+["a"]
+["a"]
+true
+["a"]
+["."]
+false
+["ab", "\ncd"]
+["a", "b", "c"]
+"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+"a"
+"a"
+"YQ=="
