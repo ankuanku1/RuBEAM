@@ -3738,9 +3738,6 @@ defmodule RuBEAM.Builtins do
     end)
   end
 
-  defp obj(%Obj{ivars: iv}, :to_h, _, [], _, _),
-    do: {:hash, Enum.map(iv, fn {k, v} -> {{:sym, String.trim_leading(Atom.to_string(k), "@")}, v} end)}
-
   defp obj(%Obj{ivars: iv}, :instance_variables, _, [], _, _), do: iv |> RuBEAM.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
   # (a name with no atom was never set: asking makes none)
   defp obj(%Obj{ivars: iv}, :instance_variable_get, _, [n], _, _), do: (k = Values.existing_atom(const_str(n))) && RuBEAM.Holder.get(iv, k)
