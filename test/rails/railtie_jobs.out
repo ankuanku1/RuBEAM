@@ -1,0 +1,11 @@
+later 0, 0 notes, open: false
+now 2, 1 notes, open: true
+now 4, 1 notes, open: true
+end of the transaction
+later 1, 1 notes, open: false
+later 3, 1 notes, open: false
+later 5, 1 notes, open: false
+tagged NowJob
+voice 1!
+false
+true

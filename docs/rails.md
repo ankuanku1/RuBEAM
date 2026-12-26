@@ -76,6 +76,8 @@ route. It boots through railties' initializers. What railties needs that a scrip
   Cookies, flash and the permissions policy reach `ActionDispatch::Request` so. A hook in an `initializer` or
   `config.after_initialize` counts, as do `X.send :include, Y` when X runs the hook, `if defined?(X)` around it, and
   `X.send(:public, :y)` in the application's own initializers (`test/rails/railtie_paths.rb`, `railtie_startup.rb`).
+- **Mixins given as the app starts** are compiled in: `X.include M` in a hook X runs (or a hook within it), and
+  `X.singleton_class.prepend(M)` in `config.to_prepare`. Active Job's `enqueue_after_transaction_commit` is given so.
 - **A setting given a short name** (`options = app.config.action_text; options.editor = :x`) in an initializer, a hook or
   `configure` is changed itself: the compiler reads the name as the setting (`Lower.config_names`). Elsewhere it's a
   copy, as any value is.

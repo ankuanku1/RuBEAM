@@ -30,6 +30,6 @@ nil
 traced open
 private method 'close'
 :high
-10
+11
 {log: {}, file: {path: "x"}}
 "by dev!"

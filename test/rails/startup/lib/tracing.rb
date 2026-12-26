@@ -27,6 +27,12 @@ module Tracing
       options.rate ||= 10
     end
 
+    # (a hook's block runs on the class, which has no `config`)
+    initializer "tracing.hook" do
+      named = config.tracing
+      ActiveSupport.on_load(:action_controller_base) { named.rate += 1 if self == ActionController::Base }
+    end
+
     initializer "tracing.connection" do
       ActiveSupport.on_load(:connection) do
         prepend Tracing::Wrapped

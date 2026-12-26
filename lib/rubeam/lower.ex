@@ -22,7 +22,7 @@ defmodule RuBEAM.Lower do
   @thread ~w(thread_mattr_reader thread_cattr_reader thread_mattr_writer thread_cattr_writer thread_mattr_accessor thread_cattr_accessor)
 
   def run(ast) do
-    ast = update_in(ast, ["statements"], &(&1 && &1 |> config_accessors() |> config_names() |> current_attributes() |> load_hooks()))
+    ast = update_in(ast, ["statements"], &(&1 && &1 |> constant_singletons() |> config_accessors() |> config_names([]) |> current_attributes() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
@@ -69,23 +69,70 @@ defmodule RuBEAM.Lower do
 
   defp config_accessors(n), do: n
 
+  # `Null = Object.new; def Null.complete!; end` (Active Support's
+  # ExecutionWrapper): a constant's object with methods of its own is made of a
+  # hidden class with them, as one that's extended is (Compiler.Extends)
+  defp constant_singletons(%{"body" => stmts} = b) do
+    Process.put({__MODULE__, :hook_classes}, Enum.reduce(stmts, %{}, &class_spots(&1, [], &2)))
+    constant_singletons(b, [])
+  end
+
+  defp constant_singletons(%{"type" => "statements_node", "body" => stmts} = b, path) do
+    of = fn
+      # (the parser reads `def X.m` as `def self.m`, and keeps the name)
+      %{"type" => "def_node", "receiver" => %{"type" => "self_node", "const" => c}} -> c
+      _ -> nil
+    end
+
+    made =
+      for %{"type" => "constant_write_node", "name" => c, "value" => %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node"}}} <- stmts, do: c
+
+    given = stmts |> Enum.group_by(of) |> Map.take(made)
+
+    stmts =
+      Enum.flat_map(stmts, fn
+        %{"type" => "constant_write_node", "name" => c, "value" => %{"receiver" => on} = v, "line" => l} = w when is_map_key(given, c) ->
+          classes = Process.get({__MODULE__, :hook_classes})
+          of = Enum.find(Enum.map(length(path)..0//-1, &Enum.join(Enum.take(path, &1) ++ [on["name"]], "::")), on["name"], &is_map_key(classes, &1))
+          name = "+#{of}+" <> Enum.join(path ++ [c], "::")
+          ref = %{"type" => "constant_path_node", "parent" => nil, "name" => name, "line" => l}
+
+          [%{"type" => "class_node", "name" => name, "constant_path" => ref, "superclass" => if(on["name"] != "Object", do: on), "line" => l, "__hidden" => true,
+             "body" => %{"type" => "statements_node", "line" => l, "body" => Enum.map(given[c], &%{&1 | "receiver" => nil})}},
+           %{w | "value" => %{v | "receiver" => ref}}]
+
+        st ->
+          if is_map_key(given, of.(st)), do: [], else: [constant_singletons(st, path)]
+      end)
+
+    %{b | "body" => stmts}
+  end
+
+  defp constant_singletons(%{"type" => t, "body" => %{} = b} = n, path) when t in ["class_node", "module_node"],
+    do: %{n | "body" => constant_singletons(b, path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"])}
+
+  defp constant_singletons(n, _), do: n
+
   # `options = app.config.action_text` in code that runs as the app starts is a
   # short name for that setting, which `options.editor = :x` changes. As a value
   # it would be a copy, and the change lost, so the name's uses are the setting
   # itself. (Only a name given once, before it's used.)
-  defp config_names(%{"type" => "call_node", "name" => m, "block" => %{"type" => "block_node", "body" => %{"type" => "statements_node"} = b} = blk} = n)
+  defp config_names(%{"type" => "call_node", "name" => m, "block" => %{"type" => "block_node", "body" => %{"type" => "statements_node"} = b} = blk} = n, path)
        when m in ["initializer", "after_initialize", "before_initialize", "before_configuration", "to_prepare", "on_load", "configure"],
-       do: %{n | "block" => %{blk | "body" => b |> named_configs() |> config_names()}}
+       do: %{n | "block" => %{blk | "body" => b |> named_configs(path) |> config_names(path)}}
 
   defp config_names(%{"type" => "call_node", "name" => "__native__",
-                      "arguments" => %{"arguments" => [%{"unescaped" => "Startup"} = s, a, l, %{"type" => "lambda_node", "body" => %{"type" => "statements_node"} = b} = f]} = args} = n),
-       do: %{n | "arguments" => %{args | "arguments" => [s, a, l, %{f | "body" => b |> named_configs() |> config_names()}]}}
+                      "arguments" => %{"arguments" => [%{"unescaped" => "Startup"} = s, a, l, %{"type" => "lambda_node", "body" => %{"type" => "statements_node"} = b} = f]} = args} = n, path),
+       do: %{n | "arguments" => %{args | "arguments" => [s, a, l, %{f | "body" => b |> named_configs(path) |> config_names(path)}]}}
 
-  defp config_names(%{"type" => t, "body" => b} = n) when t in ["module_node", "class_node", "statements_node"], do: %{n | "body" => config_names(b)}
-  defp config_names(l) when is_list(l), do: Enum.map(l, &config_names/1)
-  defp config_names(n), do: n
+  defp config_names(%{"type" => t, "body" => b} = n, path) when t in ["module_node", "class_node"],
+    do: %{n | "body" => config_names(b, path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"])}
 
-  defp named_configs(%{"body" => stmts} = b) do
+  defp config_names(%{"type" => "statements_node", "body" => b} = n, path), do: %{n | "body" => config_names(b, path)}
+  defp config_names(l, path) when is_list(l), do: Enum.map(l, &config_names(&1, path))
+  defp config_names(n, _), do: n
+
+  defp named_configs(%{"body" => stmts} = b, path) do
     Enum.reduce(stmts, b, fn
       %{"type" => "local_variable_write_node", "name" => name, "value" => v} = st, b ->
         named = collect(b, fn
@@ -93,15 +140,31 @@ defmodule RuBEAM.Lower do
           _ -> nil
         end)
 
-        # (what's before it can't have used it)
-        if setting?(v) and length(named) == 1,
-          do: %{b | "body" => b["body"] |> Enum.reject(&(&1 === st)) |> put_local(name, v)},
+        # (`config` alone is asked of self, which is another in a hook's block,
+        # `ar_config = config.active_record` in Active Record's railtie: there
+        # it's the railtie's by name. What's before the write can't have used it)
+        in_hook = if own_config?(v), do: collect(b, fn
+          %{"type" => "call_node", "name" => m, "block" => %{} = blk} when m in ["on_load", "class_eval", "module_eval", "instance_eval", "class_exec", "instance_exec"] ->
+            if refs_local?(blk, name), do: name
+
+          _ -> nil
+        end), else: []
+
+        if setting?(v) and length(named) == 1 and (in_hook == [] or path != []),
+          do: %{b | "body" => b["body"] |> Enum.reject(&(&1 === st)) |> put_local(name, if(in_hook == [], do: v, else: config_of(v, path)))},
           else: b
 
       _, b ->
         b
     end)
   end
+
+  defp config_of(%{"receiver" => nil} = c, path), do: %{c | "receiver" => rooted_path(Enum.join(path, "::"), c["line"])}
+  defp config_of(%{"receiver" => r} = c, path), do: %{c | "receiver" => config_of(r, path)}
+
+  defp own_config?(%{"type" => "call_node", "name" => "config", "receiver" => nil}), do: true
+  defp own_config?(%{"type" => "call_node", "receiver" => r}), do: own_config?(r)
+  defp own_config?(_), do: false
 
   # `app.config.x`, `config.x.y`, `Rails.application.config.x`, `Rails.application.config`
   defp setting?(%{"type" => "call_node", "name" => "config", "receiver" => %{"type" => "call_node", "name" => "application", "receiver" => %{"name" => "Rails"}}, "arguments" => nil, "block" => nil}), do: true
@@ -316,6 +379,12 @@ defmodule RuBEAM.Lower do
             true -> (fn {st, f} -> {st, acc ++ f} end).(take_hooks(st, path, sites))
           end
 
+        %{"type" => "call_node", "name" => "to_prepare", "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body} = b} = blk} = st, acc ->
+          {given, rest} = Enum.split_with(body, &(singleton_mixin(&1, path) != nil))
+
+          {if(given == [], do: st, else: %{st | "block" => %{blk | "body" => %{b | "body" => if(rest == [], do: [%{"type" => "nil_node", "line" => st["line"]}], else: rest)}}}),
+           acc ++ Enum.map(given, &{:defined, singleton_mixin(&1, path)})}
+
         # `module ::ActionController; … end` (jbuilder's): the same outside the block
         %{"type" => t, "constant_path" => %{"type" => "constant_path_node", "parent" => nil}} = st, acc when t in ["class_node", "module_node"] ->
           {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{:defined, st}]}
@@ -369,12 +438,15 @@ defmodule RuBEAM.Lower do
   defp settled(st), do: [st]
 
   # `ActionController::Base.send :include, X` in a hook that class runs
-  # (geared_pagination's): `include X`, for that class alone
+  # (geared_pagination's): `include X`, for that class alone. So is
+  # `ActiveJob::Base.include X`, also in a hook within that hook that runs too
+  # (Active Job's railtie: once Active Record is there)
   defp take_sent(%{"block" => %{"body" => b} = blk} = st, body, path, sites, acc) do
     classes = for {c, _} <- Map.get(sites, hook_name(st), []), do: c
 
-    {sent, rest} =
-      Enum.split_with(body, fn
+    split = fn stmts ->
+      stmts
+      |> Enum.split_with(&case direct_mixin(&1) do
         %{"type" => "call_node", "name" => "send", "receiver" => %{"type" => t} = on, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m}, _ | _]}}
         when m in ["include", "extend", "prepend"] and t in ["constant_read_node", "constant_path_node"] ->
           String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(on) || "", "::") in classes
@@ -382,6 +454,23 @@ defmodule RuBEAM.Lower do
         _ ->
           false
       end)
+      |> then(fn {sent, rest} -> {Enum.map(sent, &direct_mixin/1), rest} end)
+    end
+
+    {body, nested} =
+      Enum.map_reduce(body, [], fn
+        %{"type" => "call_node", "name" => "on_load", "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => stmts} = b} = blk} = inner, acc ->
+          case is_map_key(sites, hook_name(inner)) && split.(stmts) do
+            {[_ | _] = sent, rest} -> {%{inner | "block" => %{blk | "body" => %{b | "body" => if(rest == [], do: [%{"type" => "nil_node", "line" => inner["line"]}], else: rest)}}}, acc ++ sent}
+            _ -> {inner, acc}
+          end
+
+        other, acc ->
+          {other, acc}
+      end)
+
+    {sent, rest} = split.(body)
+    sent = nested ++ sent
 
     found =
       Enum.flat_map(sent, fn %{"receiver" => on, "arguments" => %{"arguments" => [%{"unescaped" => m} | mods]} = args} = c ->
@@ -393,6 +482,37 @@ defmodule RuBEAM.Lower do
 
     {if(sent == [], do: st, else: %{st | "block" => %{blk | "body" => %{b | "body" => rest}}}), rest, acc ++ found}
   end
+
+  # `X.include M` as `X.send :include, M`
+  defp direct_mixin(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => t}, "arguments" => %{"arguments" => [_ | _] = mods} = args} = c)
+       when m in ["include", "extend", "prepend"] and t in ["constant_read_node", "constant_path_node"] do
+    if Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"])),
+      do: %{c | "name" => "send", "arguments" => %{args | "arguments" => [%{"type" => "symbol_node", "unescaped" => m, "value" => m, "line" => c["line"]} | mods]}},
+      else: c
+  end
+
+  defp direct_mixin(c), do: c
+
+  # `X.singleton_class.prepend(M)` in an initializer's `config.to_prepare`
+  # (Lexxy's), which always runs: X with `class << self; prepend M; end`
+  defp singleton_mixin(%{"type" => "call_node", "name" => m, "line" => l, "arguments" => %{"arguments" => [_ | _]},
+                         "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => %{"type" => t} = on, "arguments" => nil}} = c, path)
+       when m in ["include", "prepend"] and t in ["constant_read_node", "constant_path_node"] do
+    full = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(on) || "", "::")
+
+    with type when type != nil <- Map.get(Process.get({__MODULE__, :hook_classes}), full),
+         true <- named_mixin?(%{c | "receiver" => nil}) do
+      mixin = rooted_mixin(%{c | "receiver" => nil}, path)
+      body = &%{"type" => "statements_node", "line" => l, "body" => [&1]}
+
+      %{"type" => type, "line" => l, "name" => full |> String.split("::") |> List.last(), "superclass" => nil, "constant_path" => rooted_path(full, l),
+        "body" => body.(%{"type" => "singleton_class_node", "line" => l, "expression" => %{"type" => "self_node", "line" => l}, "body" => body.(mixin)})}
+    else
+      _ -> nil
+    end
+  end
+
+  defp singleton_mixin(_, _), do: nil
 
   defp named_mixin?(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => mods}}) when m in ["include", "extend", "prepend"],
     do: Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"]))

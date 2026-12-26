@@ -698,6 +698,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     table = table |> module_prepends() |> expand_includes()
     hooks = included_hooks(nodes, table)
     nodes = prepends(nodes, table)
+    {nodes, before} = take_singleton_prepends(nodes)
 
     Enum.map(nodes, fn
       # a module's `extend Other`: Other's (expanded) methods as `def self.x`
@@ -850,7 +851,59 @@ defmodule RuBEAM.Compiler.Namespaces do
       other ->
         other
     end)
+    |> singleton_prepends(before, table)
     |> Enum.map(&Map.delete(&1, "__mixin"))
+  end
+
+  # `class << self; prepend M; end`, as `prepend` does it for instances: M's
+  # methods are the class's (or module's) own, and the ones it had stay under a
+  # name of their own, for M's `super`. A method it only inherits isn't there:
+  # `super` goes to the superclass as from any class method.
+  defp take_singleton_prepends(nodes) do
+    Enum.map_reduce(nodes, %{}, fn
+      %{"type" => "class_node", "name" => name, "body" => %{"body" => body} = b} = c, acc ->
+        case Enum.split_with(body, &match?(%{"type" => "__singleton_prepend"}, &1)) do
+          {[], _} -> {c, acc}
+          {found, body} -> {%{c | "body" => %{b | "body" => body}}, Map.update(acc, name, found, &(&1 ++ found))}
+        end
+
+      n, acc ->
+        {n, acc}
+    end)
+  end
+
+  defp singleton_prepends(nodes, before, _table) when before == %{}, do: nodes
+
+  defp singleton_prepends(nodes, before, table) do
+    Enum.map(nodes, fn
+      %{"type" => "class_node", "name" => name, "body" => %{"body" => body} = b} = c when is_map_key(before, name) ->
+        fulls =
+          for %{"mods" => mods, "__lex" => lex} <- before[name], m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, uniq: true, do: full
+
+        body = fulls |> Enum.with_index() |> Enum.reduce(body, fn {full, i}, body -> prepend_singleton(body, table[full], "__prepended#{i}_") end)
+        c |> Map.put("body", %{b | "body" => body}) |> Map.update("__extends", fulls, &Enum.uniq(fulls ++ &1))
+
+      n ->
+        n
+    end)
+  end
+
+  defp prepend_singleton(body, defs, prefix) do
+    defs = for %{"type" => "def_node", "receiver" => nil} = d <- defs, do: d
+    names = MapSet.new(defs, & &1["name"])
+    own? = &match?(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}}, &1)
+    own = for d <- body, own?.(d), MapSet.member?(names, d["name"]), into: MapSet.new(), do: d["name"]
+
+    body =
+      Enum.map(body, fn d ->
+        if own?.(d) and MapSet.member?(own, d["name"]), do: %{d | "name" => prefix <> d["name"], "body" => pin_super(d["body"], d["name"])}, else: d
+      end)
+
+    body ++
+      Enum.map(defs, fn %{"name" => n} = d ->
+        d = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+        if MapSet.member?(own, n), do: %{d | "body" => rewrite_super(d["body"], prefix <> n, forwarded_args(d["parameters"]))}, else: d
+      end)
   end
 
   # singleton methods: those of extended modules, with a class's or module's own
@@ -1575,6 +1628,11 @@ defmodule RuBEAM.Compiler.Namespaces do
         # `extend M` in the class body, resolved statically)
         %{"type" => "call_node", "receiver" => nil, "name" => "include"} = st, {ds, cs} ->
           {ds ++ [%{st | "name" => "extend"}], cs}
+
+        # `prepend M` there: M's methods go before the class's own singleton ones
+        # (resolved in singleton_prepends, when those it extends are known)
+        %{"type" => "call_node", "receiver" => nil, "name" => "prepend", "arguments" => %{"arguments" => mods}} = st, {ds, cs} ->
+          {ds ++ [%{"type" => "__singleton_prepend", "mods" => mods, "__lex" => (st["__clex"] || []) ++ lex}], cs}
 
         # `extend M` there: methods for the body to call (`extend Gem::Deprecate`).
         # The singleton class isn't an object here, so the class gets them
