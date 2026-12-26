@@ -1,5 +1,7 @@
 # `require "pathname"` for RuBEAM: path arithmetic on strings, and the file
 # system through File and Dir (Rails::Paths asks `exist?`, `glob`, `realpath`).
+require "fileutils"
+
 class Pathname
   attr_reader :path
 
@@ -29,6 +31,47 @@ class Pathname
   def each_filename
     @path.split("/").reject(&:empty?).each { |f| yield f }
     nil
+  end
+
+  # (from this one up, and back)
+  def ascend
+    return to_enum(:ascend) unless block_given?
+    at = @path
+    loop do
+      yield Pathname.new(at)
+      up = File.dirname(at)
+      break if up == at || (up == "." && !at.start_with?("."))
+      at = up
+    end
+    nil
+  end
+
+  def descend(&block)
+    all = ascend.to_a.reverse
+    block ? (all.each(&block); nil) : all.each
+  end
+
+  def sub(...) = Pathname.new(@path.sub(...))
+  def fnmatch(pattern, *flags) = File.fnmatch(pattern, @path, *flags)
+  def fnmatch?(pattern, *flags) = File.fnmatch?(pattern, @path, *flags)
+  def ftype = File.stat(@path).ftype
+  def lstat = File.lstat(@path)
+  def size? = File.size?(@path)
+  def open(...) = File.open(@path, ...)
+  def rename(to) = File.rename(@path, to.to_s)
+  def mkdir(*mode) = Dir.mkdir(@path, *mode)
+  def rmdir = Dir.rmdir(@path)
+  def unlink = directory? ? Dir.unlink(@path) : File.unlink(@path)
+  def each_entry(&block) = entries.each(&block)
+
+  def mkpath(mode: nil)
+    FileUtils.mkdir_p(@path)
+    self
+  end
+
+  def rmtree(noop: nil, verbose: nil, secure: nil)
+    FileUtils.rm_rf(@path)
+    self
   end
 
   def hash = @path.hash
@@ -76,8 +119,7 @@ class Pathname
   def binwrite(...) = File.binwrite(@path, ...)
   def chmod(mode) = File.chmod(mode, @path)
   def stat = File.stat(@path)
-  def delete = File.delete(@path)
-  alias_method :unlink, :delete
+  def delete = unlink
   def split = [dirname, basename]
   def each_child(with_dir = true, &block) = children(with_dir).each(&block)
   def read(*) = File.read(@path)

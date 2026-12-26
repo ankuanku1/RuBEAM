@@ -511,6 +511,21 @@ defmodule RuBEAM.Native.SQLite do
     {~r/connection_closed|invalid_connection/i, "MisuseException"}
   ]
 
+  @doc "a function the program gave SQLite in Ruby, which it can't call: remembered, to say so"
+  def function_defined(name) do
+    names = :persistent_term.get({__MODULE__, :functions}, [])
+    if name not in names, do: :persistent_term.put({__MODULE__, :functions}, [name | names])
+    nil
+  end
+
+  defp not_callable("no such function: " <> name = msg) do
+    if name in :persistent_term.get({__MODULE__, :functions}, []),
+      do: msg <> " (it's defined in Ruby, which SQLite can't call on RuBEAM: write it in SQL, or do it in Ruby on what the query returns)",
+      else: msg
+  end
+
+  defp not_callable(msg), do: msg
+
   defp raise_error(reason, default, _sql \\ nil) do
     msg =
       case reason do
@@ -521,6 +536,6 @@ defmodule RuBEAM.Native.SQLite do
 
     msg = if msg == "connection_closed", do: "cannot use a closed database", else: msg
     klass = Enum.find_value(@classes, default, fn {re, k} -> if Regex.match?(re, msg), do: k end)
-    RubyError.raise!("SQLite3::" <> klass, msg)
+    RubyError.raise!("SQLite3::" <> klass, not_callable(msg))
   end
 end

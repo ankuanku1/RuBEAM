@@ -89,6 +89,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`) don't yet. A socket the program drops without
   closing stays open until it ends: no garbage collector closes it.
 - A `Queue` is a value: a thread can't push to one made outside it (it raises).
+- `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the
+  lock: Erlang has no `flock`.
+- SQLite can't call Ruby: `define_function` on a connection is accepted, and a query that uses the function
+  raises, saying so.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what

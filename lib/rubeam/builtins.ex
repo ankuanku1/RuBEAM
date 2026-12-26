@@ -469,6 +469,7 @@ defmodule RuBEAM.Builtins do
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["path", "to_path"], do: RuBEAM.Native.Files.device_path(dev)
   defp io(_io, dev, "size", [], _, _) when is_pid(dev), do: File.stat!(RuBEAM.Native.Files.device_path(dev)).size
   defp io(_io, dev, "close", [], _, _) when is_pid(dev), do: (File.close(dev); nil)
+  defp io(_io, dev, "flock", [how], _, _) when is_pid(dev), do: RuBEAM.Native.Files.flock(dev, how)
   defp io(_io, dev, "closed?", [], _, _) when is_pid(dev), do: not Process.alive?(dev)
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["inspect", "to_s"], do: "#<File:#{inspect(dev)}>"
 

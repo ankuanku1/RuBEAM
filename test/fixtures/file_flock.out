@@ -1,0 +1,29 @@
+0
+false
+false
+0
+0
+0
+false
+0
+0
+true
+0
+0
+Pathname
+true
+2
+"hi"
+2
+0
+["y"]
+"directory"
+1
+0
+false
+["/a/b/c", "/a/b", "/a", "/"]
+["a/b", "a"]
+["/", "/a", "/a/b"]
+#<Pathname:a/c.rb>
+true
+#<Pathname:X.rb>

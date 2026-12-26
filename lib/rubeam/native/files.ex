@@ -120,13 +120,65 @@ defmodule RuBEAM.Native.Files do
       end)
   end
 
-  defp watch(t) do
-    receive do
-      {:watch, dev} -> Process.monitor(dev)
-      {:DOWN, _, _, dev, _} -> :ets.delete(t, dev)
-    end
+  # locks: file => {:ex | :sh, the devices that have it}; waiting: those asking, in order
+  defp watch(t, locks \\ %{}, waiting \\ []) do
+    {locks, waiting} =
+      receive do
+        {:watch, dev} ->
+          Process.monitor(dev)
+          {locks, waiting}
 
-    watch(t)
+        {:DOWN, _, _, dev, _} ->
+          :ets.delete(t, dev)
+          {unlock(locks, dev), Enum.reject(waiting, fn {_, d, _, _} -> d == dev end)}
+
+        {:flock, from, dev, :un, _, _} ->
+          answer(from, 0)
+          {unlock(locks, dev), waiting}
+
+        {:flock, from, dev, kind, file, wait?} ->
+          case lock(unlock(locks, dev), dev, kind, file) do
+            nil when wait? -> {unlock(locks, dev), waiting ++ [{from, dev, kind, file}]}
+            nil -> (answer(from, false); {locks, waiting})
+            new -> (answer(from, 0); {new, waiting})
+          end
+      end
+
+    {locks, waiting} =
+      Enum.reduce(waiting, {locks, []}, fn {from, dev, kind, file} = w, {locks, left} ->
+        case lock(locks, dev, kind, file) do
+          nil -> {locks, left ++ [w]}
+          new -> (answer(from, 0); {new, left})
+        end
+      end)
+
+    watch(t, locks, waiting)
+  end
+
+  defp answer({pid, ref}, a), do: send(pid, {ref, a})
+  defp unlock(locks, dev), do: for({f, {k, ds}} <- locks, ds = List.delete(ds, dev), ds != [], into: %{}, do: {f, {k, ds}})
+
+  defp lock(locks, dev, kind, file) do
+    case locks do
+      %{^file => {:sh, ds}} when kind == :sh -> %{locks | file => {:sh, [dev | ds]}}
+      %{^file => _} -> nil
+      _ -> Map.put(locks, file, {kind, [dev]})
+    end
+  end
+
+  @doc """
+  File#flock: 0, or false for LOCK_NB and a file another has. The locks are this
+  program's own (Erlang has no flock): its threads and requests keep out of each
+  other's way, but another program doesn't see them.
+  """
+  def flock(dev, how) do
+    import Bitwise
+    path = device_path(dev) || RubyError.raise!("IOError", "closed stream")
+    st = stat!(path)
+    kind = cond do band(how, 8) != 0 -> :un; band(how, 2) != 0 -> :ex; band(how, 1) != 0 -> :sh; true -> raise_errno(:einval, path) end
+    ref = make_ref()
+    send(:persistent_term.get({__MODULE__, :owner}), {:flock, {self(), ref}, dev, kind, {st.major_device, st.inode}, band(how, 4) == 0})
+    receive do: ({^ref, a} -> a)
   end
 
   @doc "Bytes to a device as they are (IO.write would turn UTF-8 into Latin-1)"
