@@ -4216,7 +4216,7 @@ defmodule RuBEAM.Compiler do
         key = String.to_atom(v["name"])
 
         obj = quote(do: if(RuBEAM.Holder.key?(:erlang.map_get(:ivars, rb_self), unquote(key)), do: "instance-variable"))
-        class = quote(do: if(RT.civar(unquote(ctx.main), rb_self, unquote(key)) != nil, do: "instance-variable"))
+        class = quote(do: if(RT.civar?(unquote(ctx.main), rb_self, unquote(key)), do: "instance-variable"))
 
         cond do
           ctx.kind != :instance -> {class, ctx}
