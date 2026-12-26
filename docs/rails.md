@@ -76,6 +76,9 @@ route. It boots through railties' initializers. What railties needs that a scrip
   Cookies, flash and the permissions policy reach `ActionDispatch::Request` so. A hook in an `initializer` or
   `config.after_initialize` counts, as do `X.send :include, Y` when X runs the hook, `if defined?(X)` around it, and
   `X.send(:public, :y)` in the application's own initializers (`test/rails/railtie_paths.rb`, `railtie_startup.rb`).
+- **A setting given a short name** (`options = app.config.action_text; options.editor = :x`) in an initializer, a hook or
+  `configure` is changed itself: the compiler reads the name as the setting (`Lower.config_names`). Elsewhere it's a
+  copy, as any value is.
 - **Objects Rails shares are holders**: an application's `paths`, the collector `respond_to` and `mail` give their
   block, a mailer, as controllers and views are (`views_mime_types.rb`, `mailer_basics.rb`).
 - **Action Mailer** builds, renders and delivers mail. A delivery method of your own (`add_delivery_method :x`) needs

@@ -22,7 +22,7 @@ defmodule RuBEAM.Lower do
   @thread ~w(thread_mattr_reader thread_cattr_reader thread_mattr_writer thread_cattr_writer thread_mattr_accessor thread_cattr_accessor)
 
   def run(ast) do
-    ast = update_in(ast, ["statements"], &(&1 && &1 |> config_accessors() |> current_attributes() |> load_hooks()))
+    ast = update_in(ast, ["statements"], &(&1 && &1 |> config_accessors() |> config_names() |> current_attributes() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
@@ -68,6 +68,54 @@ defmodule RuBEAM.Lower do
   end
 
   defp config_accessors(n), do: n
+
+  # `options = app.config.action_text` in code that runs as the app starts is a
+  # short name for that setting, which `options.editor = :x` changes. As a value
+  # it would be a copy, and the change lost, so the name's uses are the setting
+  # itself. (Only a name given once, before it's used.)
+  defp config_names(%{"type" => "call_node", "name" => m, "block" => %{"type" => "block_node", "body" => %{"type" => "statements_node"} = b} = blk} = n)
+       when m in ["initializer", "after_initialize", "before_initialize", "before_configuration", "to_prepare", "on_load", "configure"],
+       do: %{n | "block" => %{blk | "body" => b |> named_configs() |> config_names()}}
+
+  defp config_names(%{"type" => "call_node", "name" => "__native__",
+                      "arguments" => %{"arguments" => [%{"unescaped" => "Startup"} = s, a, l, %{"type" => "lambda_node", "body" => %{"type" => "statements_node"} = b} = f]} = args} = n),
+       do: %{n | "arguments" => %{args | "arguments" => [s, a, l, %{f | "body" => b |> named_configs() |> config_names()}]}}
+
+  defp config_names(%{"type" => t, "body" => b} = n) when t in ["module_node", "class_node", "statements_node"], do: %{n | "body" => config_names(b)}
+  defp config_names(l) when is_list(l), do: Enum.map(l, &config_names/1)
+  defp config_names(n), do: n
+
+  defp named_configs(%{"body" => stmts} = b) do
+    Enum.reduce(stmts, b, fn
+      %{"type" => "local_variable_write_node", "name" => name, "value" => v} = st, b ->
+        named = collect(b, fn
+          %{"type" => t, "name" => ^name} when is_binary(t) -> if(t != "local_variable_read_node" and String.starts_with?(t, "local_variable_") or String.ends_with?(t, "_parameter_node"), do: name)
+          _ -> nil
+        end)
+
+        # (what's before it can't have used it)
+        if setting?(v) and length(named) == 1,
+          do: %{b | "body" => b["body"] |> Enum.reject(&(&1 === st)) |> put_local(name, v)},
+          else: b
+
+      _, b ->
+        b
+    end)
+  end
+
+  # `app.config.x`, `config.x.y`, `Rails.application.config.x`, `Rails.application.config`
+  defp setting?(%{"type" => "call_node", "name" => "config", "receiver" => %{"type" => "call_node", "name" => "application", "receiver" => %{"name" => "Rails"}}, "arguments" => nil, "block" => nil}), do: true
+  defp setting?(%{"type" => "call_node", "name" => "configuration", "receiver" => %{"type" => "constant_read_node", "name" => "Rails"}, "arguments" => nil, "block" => nil}), do: true
+
+  defp setting?(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node"} = r, "arguments" => nil, "block" => nil}),
+    do: String.match?(m, ~r/\A[a-z_]\w*\z/) and (setting?(r) or (r["name"] == "config" and r["arguments"] == nil and (r["receiver"] == nil or r["receiver"]["type"] == "local_variable_read_node")))
+
+  defp setting?(_), do: false
+
+  defp put_local(%{"type" => "local_variable_read_node", "name" => name}, name, v), do: v
+  defp put_local(%{} = n, name, v), do: Map.new(n, fn {k, x} -> {k, put_local(x, name, v)} end)
+  defp put_local(l, name, v) when is_list(l), do: Enum.map(l, &put_local(&1, name, v))
+  defp put_local(x, _, _), do: x
 
   # `class Current < ActiveSupport::CurrentAttributes; attribute :user, …`: the
   # methods Rails makes from strings, from the same names here. The attributes'
