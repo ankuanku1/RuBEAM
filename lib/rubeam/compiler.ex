@@ -4950,7 +4950,10 @@ defmodule RuBEAM.Compiler do
 
   defp c_test(%{"type" => t} = pat, s, true, ctx) when t in ~w(integer_node float_node string_node symbol_node nil_node true_node false_node) do
     {q, ctx} = c(pat, ctx)
-    {quote(do: unquote(s) == unquote(q)), ctx}
+    test = quote(do: unquote(s) == unquote(q))
+    # (an object that stands for a String, a MIME type, is asked: String#==)
+    test = if t == "string_node", do: quote(do: unquote(test) or (is_map(unquote(s)) and RT.case_eq(env(), unquote(q), unquote(s)))), else: test
+    {test, ctx}
   end
 
   defp c_test(%{"type" => "range_node", "left" => %{"type" => "integer_node", "value" => a}, "right" => %{"type" => "integer_node", "value" => b}} = r, s, true, ctx) do
@@ -5660,7 +5663,7 @@ defmodule RuBEAM.Compiler do
             case op do
               o when o in ["==", "!="] ->
                 quote do
-                  if is_binary(unquote(a)) or is_atom(unquote(a)) or is_integer(unquote(a)) or unquote(eq_identity(a)),
+                  if (is_binary(unquote(a)) and not is_map(unquote(b))) or is_atom(unquote(a)) or is_integer(unquote(a)) or unquote(eq_identity(a)),
                     do: unquote(erl(@cmp_ops[o], a, b)),
                     else: unquote(slow)
                 end

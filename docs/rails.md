@@ -85,6 +85,8 @@ route. It boots through railties' initializers. What railties needs that a scrip
   block, a mailer, as controllers and views are (`views_mime_types.rb`, `mailer_basics.rb`).
 - **Action Mailer** builds, renders and delivers mail. A delivery method of your own (`add_delivery_method :x`) needs
   `class_attribute :x_settings` in `ActionMailer::Base`.
+  With its railtie, mailers and their views have the application's `_url` helpers and not the `_path` ones
+  (`shims/rubeam/mailer_routes.rb`), and `.text.erb` templates aren't escaped (`railtie_mailer.rb`).
 - **Callbacks run inside their target** (`shims/patches/active_support/callbacks.after.rb`):
   master runs each through a lambda given the target, which here would change a copy. Symbol
   callbacks are `send`s on self, blocks `instance_exec`s, callback objects get self. Each chain's

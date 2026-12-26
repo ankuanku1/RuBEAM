@@ -113,10 +113,14 @@ defmodule RuBEAM.Views do
   end
 
   defp define(path, virtual, erb) do
-    src = "def #{method_name(path)}(local_assigns, output_buffer, &_)\n@virtual_path = #{inspect(virtual)}\n" <> translate(erb) <> "\nend\n"
+    src = "def #{method_name(path)}(local_assigns, output_buffer, &_)\n@virtual_path = #{inspect(virtual)}\n" <> translate(erb, not text?(path)) <> "\nend\n"
 
     src |> Parser.parse!(path, RuBEAM.Loader.file_opts(path)) |> body() |> hd() |> given_buffer() |> locals()
   end
+
+  # (fresh.text.erb, fresh.ja.text+phone.erb: a plain text template's values
+  # aren't escaped, ActionView::Template::Handlers::ERB.escape_ignore_list)
+  defp text?(path), do: path |> Path.basename() |> String.split(".") |> tl() |> Enum.any?(&(&1 |> String.split("+") |> hd() == "text"))
 
   # `<%# locals: (size:, color: "red") %>`: left to be compiled when it's rendered,
   # as Rails does, which gives the method those parameters (not done here yet)
@@ -198,7 +202,7 @@ defmodule RuBEAM.Views do
 
   # --- ERB to Ruby, as Erubi (with ActionView's handler) --------------------
   @doc "Ruby source writing the template's output to @output_buffer"
-  def translate(erb) do
+  def translate(erb, escape \\ true) do
     {src, pos, _bol} =
       Regex.scan(@regexp, erb, return: :index)
       |> Enum.reduce({[], 0, true}, fn [{s, l} | groups], {src, pos, bol} ->
@@ -214,7 +218,7 @@ defmodule RuBEAM.Views do
           case ch do
             "=" ->
               rspace = if tailch not in [nil, ""], do: nil, else: rspace
-              src |> add_expression(indicator, code, s) |> add_text(rspace || "")
+              src |> add_expression(if(escape, do: indicator, else: "=="), code, s) |> add_text(rspace || "")
 
             c when c in [nil, "-"] ->
               if lspace && rspace,

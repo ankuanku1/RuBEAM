@@ -2236,6 +2236,15 @@ defmodule RuBEAM.Builtins do
        do: RuBEAM.Regexp.str(s, n, args, blk, env)
 
   defp string(s, :"=~", _, [nil], _, _), do: (_ = s; nil)
+
+  # an object that stands for a String (a MIME type) says whether it's this one
+  defp string(s, :"==", _, [%Obj{ivars: ivars} = o], _, env) do
+    case ivars do
+      %{__value__: v} when is_binary(v) -> s == v
+      _ -> I.responds?(o, "to_str", env) and t?(I.call(o, "==", [s], nil, nil, env))
+    end
+  end
+
   defp string(s, :"+", _, [o], _, _) when is_binary(o), do: s <> o
   # (a String subclass's instance, SafeBuffer: its string; the result is a String)
   defp string(s, :"+", _, [%Obj{ivars: %{__value__: o}}], _, _) when is_binary(o), do: s <> o

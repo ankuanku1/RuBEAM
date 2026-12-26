@@ -1019,10 +1019,9 @@ defmodule RuBEAM.Loader do
       lib = Path.join(root, "lib")
       Process.put(:rubeam_app_root, root <> "/")
       {before, [init | rest]} = Enum.split(stmts, at)
-      {routes, seen} =
-        if Enum.any?(seen, &String.ends_with?(&1, "/action_controller/railtie.rb")),
-          do: expand_stmts([%{require_node("rubeam/app_routes") | "name" => "require"}], file, load_path, seen),
-          else: {[], seen}
+      shims = for {railtie, shim} <- [{"action_controller", "app_routes"}, {"action_mailer", "mailer_routes"}],
+                  Enum.any?(seen, &String.ends_with?(&1, "/#{railtie}/railtie.rb")), do: %{require_node("rubeam/" <> shim) | "name" => "require"}
+      {routes, seen} = expand_stmts(shims, file, load_path, seen)
 
       {startup, reopened, seen} = startup_files(engine_roots(before) ++ [root], root, load_path ++ [lib], seen)
       {loaded, seen} = files |> Enum.map(fn {dir, rel} -> require_node(Path.join(dir, rel <> ".rb")) end) |> expand_stmts(file, load_path ++ [lib], seen)

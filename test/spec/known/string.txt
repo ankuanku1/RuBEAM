@@ -322,7 +322,6 @@ fails	string/eql	String#eql? (:eql?) returns true when comparing 2 empty strings
 fails	string/equal_value	String#== (:==) considers encoding compatibility
 fails	string/equal_value	String#== (:==) considers encoding difference of incompatible string
 fails	string/equal_value	String#== (:==) ignores encoding difference of compatible string
-fails	string/equal_value	String#== (:==) ignores subclass differences
 fails	string/equal_value	String#== (:==) returns true when comparing 2 empty strings but one is not ASCII-compatible
 runner	string/equal_value	String#== returns obj == self if obj responds to to_str
 fails	string/force_encoding	String#force_encoding accepts a String as the name of an Encoding

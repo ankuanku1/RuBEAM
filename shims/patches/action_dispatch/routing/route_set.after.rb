@@ -11,13 +11,17 @@ module ActionDispatch
     module RouteHelpers
       def method_missing(name, *args, &block)
         helper = _routes.named_routes.helper(name)
-        return super unless helper
+        return super unless helper && (!helper.path || _path_helpers?)
         helper.call_for(self, name, args)
       end
 
       def respond_to_missing?(name, include_private = false)
-        !_routes.named_routes.helper(name).nil? || super
+        helper = _routes.named_routes.helper(name)
+        (helper && (!helper.path || _path_helpers?)) || super
       end
+
+      # (a mailer and its views have the `_url` ones only: rubeam/mailer_routes.rb)
+      def _path_helpers? = true
     end
 
     class RouteSet
