@@ -1,0 +1,28 @@
+"<b>hi</b> alert(1)"
+"<a href=\"/ok\" title=\"t\">link</a>"
+"<a>bad</a><a>worse</a>"
+"<img src=\"x.png\" alt=\"a\" width=\"3\">"
+"<p class=\"c\">one<br>two &amp; three &lt;b&gt;</p>"
+"<mark>m</mark>kept text"
+"no tags at all"
+""
+"<a style=\"color:red;\" id=\"i\">link</a>"
+"<video src=\"v.mp4\" controls></video>mkept text"
+nil
+true
+"hi "
+"<b onclick=\"x()\">hi</b> <script>alert(1)</script>"
+"link"
+"link"
+"badworse"
+"badworse"
+""
+"<img src=\"x.png\" alt=\"a\" onerror=\"x()\" width=\"3\">"
+"onetwo &amp; three &lt;b&gt;"
+"<p class=\"c\">one<br>two &amp; three &lt;b&gt;</p><!-- note --><iframe src=\"x\"></iframe>"
+color:red;width:3px;
+43
+["abbr", "alt", "cite", "class", "datetime", "height", "href", "lang", "name", "src", "title", "width", "xml:lang"]
+true
+14
+"<a id=\"i\">link</a>"

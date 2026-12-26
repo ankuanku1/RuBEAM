@@ -404,7 +404,7 @@ defmodule RuBEAM.Native.XPath do
 
   defp test?({:type, "node"}, _axis, _n, _h), do: true
   defp test?({:type, t}, _axis, {:attr, _, _}, _h), do: t == "node"
-  defp test?({:type, "text"}, _axis, n, h), do: XML.kind(h, n) == {:sym, "text"}
+  defp test?({:type, "text"}, _axis, n, h), do: XML.kind(h, n) in [{:sym, "text"}, {:sym, "cdata"}]
   defp test?({:type, "comment"}, _axis, n, h), do: XML.kind(h, n) == {:sym, "comment"}
   defp test?({:type, _}, _axis, _n, _h), do: false
 

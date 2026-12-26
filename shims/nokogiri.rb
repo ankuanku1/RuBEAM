@@ -225,6 +225,7 @@ module Nokogiri
       def document? = false
       def fragment? = false
       def html? = false
+      def xml? = false
       def blank? = text.strip.empty?
 
       # --- editing (the document is shared: every node sees these) ---
@@ -672,6 +673,7 @@ module Nokogiri
       def to_xml = __native__(:XML, :document_xml, @handle)
       def to_s = to_xml
       def document? = true
+      def xml? = true
       def document = self
       def name = "document"
       def inspect = "#<#{self.class} root=#{root.inspect}>"
@@ -775,6 +777,8 @@ module Nokogiri
       def self.parse(src, url = nil, encoding = nil, options = nil) = new(__native__(:XML, :parse_html, Nokogiri.utf8(src, encoding)), 0)
 
       def html_document? = true
+      def html? = true
+      def xml? = false
       def fragment(tags = nil) = Nokogiri::HTML4::DocumentFragment.new(self, tags)
 
       def title

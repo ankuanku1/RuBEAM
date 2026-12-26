@@ -29,6 +29,12 @@ defmodule RuBEAM.Desugar do
 
   # `__method__` and `__callee__`: the method's name (an alias's copy gets its
   # own `__callee__`, see Namespaces.aliases)
+  # (nobody reads what a hook returns, and Lower reads a hook's statements as
+  # they were written: `klass.x = v` at its end must stay one)
+  def run(%{"type" => "def_node", "name" => n, "receiver" => %{"type" => "self_node"}} = d)
+      when not is_map_key(d, "__named") and n in ~w(included extended inherited prepended append_features extend_object),
+      do: run(d |> Map.put("__named", true) |> Map.update!("body", &own_name(&1, n)))
+
   def run(%{"type" => "def_node", "name" => n} = d) when not is_map_key(d, "__named"),
     do: run(d |> Map.put("__named", true) |> Map.update!("body", &(&1 |> own_name(n) |> setter_tail())))
 

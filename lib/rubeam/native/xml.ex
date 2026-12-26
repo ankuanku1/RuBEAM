@@ -76,6 +76,11 @@ defmodule RuBEAM.Native.XML do
     {id, %{st | next: id + 1, nodes: Map.put(st.nodes, id, {:text, "text", [], [], parent, t})}}
   end
 
+  defp from_tree({:cdata, t}, parent, st) do
+    id = st.next
+    {id, %{st | next: id + 1, nodes: Map.put(st.nodes, id, {:cdata, "#cdata-section", [], [], parent, t})}}
+  end
+
   defp from_tree({name, attrs, kids}, parent, st) do
     id = st.next
     {ids, st} = Enum.map_reduce(kids, %{st | next: id + 1}, &from_tree(&1, id, &2))
@@ -238,15 +243,18 @@ defmodule RuBEAM.Native.XML do
 
   def attr(h, id, name) do
     case List.keyfind(elem(node(h, id), 2), name, 0) do
-      {_, v} -> v
+      {_, v} -> v || ""
       nil -> nil
     end
   end
 
+  # (nil: an HTML attribute written with no value, `controls`; it reads as "")
+  defp valued(attrs), do: Enum.map(attrs, fn {k, nil} -> {k, ""}; a -> a end)
+
   # namespace declarations aren't attributes in an XML document
   def attrs(h, id) do
     attrs = elem(node(h, id), 2)
-    if html?(h), do: {:hash, attrs}, else: {:hash, Enum.reject(attrs, &xmlns_attr?/1)}
+    if html?(h), do: {:hash, valued(attrs)}, else: {:hash, Enum.reject(attrs, &xmlns_attr?/1)}
   end
 
   def local_name_of(h, id) do
@@ -278,7 +286,7 @@ defmodule RuBEAM.Native.XML do
   # used by CSS matching
   def element_info(h, id) do
     {_, name, attrs, _, _, _} = node(h, id)
-    {name, attrs}
+    {name, valued(attrs)}
   end
 
   # --- editing ---------------------------------------------------------------
@@ -481,6 +489,7 @@ defmodule RuBEAM.Native.XML do
   end
 
   defp from_tree_into(h, {:text, t}), do: add_node(h, {:text, "text", [], [], nil, t})
+  defp from_tree_into(h, {:cdata, t}), do: add_node(h, {:cdata, "#cdata-section", [], [], nil, t})
   defp from_tree_into(h, {:comment, t}), do: add_node(h, {:comment, "comment", [], [], nil, t})
 
   defp from_tree_into(h, {name, attrs, kids}) do
@@ -772,7 +781,7 @@ defmodule RuBEAM.Native.XML do
         if html?, do: html_kids(h, kids, ""), else: Enum.map(kids, &ser(h, &1, html?, level))
 
       {:cdata, _, _, _, _, t} ->
-        ["<![CDATA[", t, "]]>"]
+        if html?, do: t, else: ["<![CDATA[", t, "]]>"]
 
       {:dtd, _, _, _, _, t} ->
         ["<!", t, ">"]
@@ -784,7 +793,11 @@ defmodule RuBEAM.Native.XML do
         ["<!--", t, "-->"]
 
       {:element, name, attrs, kids, _, _} ->
-        open = ["<", name, Enum.map(attrs, fn {k, v} -> [" ", k, "=\"", esc_attr(v), "\""] end)]
+        open =
+          ["<", name,
+           Enum.map(attrs, fn {k, v} ->
+             if html? and (v == nil or HTML.boolean_attr?(k)), do: [" ", k], else: [" ", k, "=\"", esc_attr(v || ""), "\""]
+           end)]
 
         cond do
           html? and name in @void -> [open, ">"]

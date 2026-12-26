@@ -7,9 +7,10 @@ defmodule RuBEAM.Native.HTML do
     * `<p>` closes at the next block element; `<li>`, `<td>`, `<tr>`,
       `<option>`, `<dt>`/`<dd>` close an open sibling of the same kind
     * stray end tags are ignored; an end tag closes everything opened inside
-    * `<script>` / `<style>` bodies are raw text
+    * `<script>` / `<style>` bodies are raw text, `{:cdata, binary}` as in libxml2
     * tag and attribute names are lowercased; named and numeric character
-      references are decoded; a bare attribute (`checked`) gets its name as value
+      references are decoded; a bare attribute gets its name as value if it's one
+      of HTML 4's boolean ones (`checked`), else nil (`controls`), written bare
     * the result is wrapped in `<html><body>` unless it has an `<html>` root
 
   The same machinery in `:xml` mode (names kept as written, none of the HTML
@@ -40,6 +41,10 @@ defmodule RuBEAM.Native.HTML do
     "tfoot" => ~w(thead tbody tr td th)
   }
   @head_only ~w(title meta link base style)
+
+  # libxml2's htmlBooleanAttrs: always written without a value
+  @boolean ~w(checked compact declare defer disabled ismap multiple nohref noresize noshade nowrap readonly selected)
+  def boolean_attr?(name), do: name in @boolean
 
   @doc "-> the root element of the repaired tree"
   def parse(src, mode \\ :html) do
@@ -150,7 +155,7 @@ defmodule RuBEAM.Native.HTML do
         if m == :html and name in @raw and not self_closing do
           {body, rest} = raw_text(rest, name, 0)
           # script/style are raw text; title/textarea still decode references
-          body_tok = if name in ~w(title textarea), do: {:text, body}, else: {:raw, body}
+          body_tok = if name in ~w(title textarea), do: {:text, body}, else: {:code, body}
           tokens(rest, [{:end, name}, body_tok | acc], m)
         else
           tokens(rest, acc, m)
@@ -241,8 +246,13 @@ defmodule RuBEAM.Native.HTML do
         attrs(rest, [{name, decode(value)} | acc], m)
 
       _ ->
-        # a bare attribute (`<input checked>`) gets its own name as value in HTML, like libxml2
-        attrs(rest, [{name, if(m == :html, do: name, else: "")} | acc], m)
+        value = cond do
+          m != :html or String.starts_with?(name, "xmlns") -> ""
+          boolean_attr?(name) -> name
+          true -> nil
+        end
+
+        attrs(rest, [{name, value} | acc], m)
     end
   end
 
@@ -275,6 +285,7 @@ defmodule RuBEAM.Native.HTML do
 
   defp step({:text, t}, stack, _m), do: append(stack, {:text, decode(t)})
   defp step({:raw, t}, stack, _m), do: append(stack, {:text, t})
+  defp step({:code, t}, stack, _m), do: append(stack, {:cdata, t})
   defp step({:comment, t}, stack, _m), do: append(stack, {:comment, t})
   defp step({:doctype, _}, stack, _m), do: stack
 
@@ -345,14 +356,15 @@ defmodule RuBEAM.Native.HTML do
   # -> list of nodes (an element with an invalid name is replaced by its children;
   # an invalid root becomes <root>)
   defp clean({:comment, t}), do: [{:comment, xml_chars(t)}]
-  defp clean({:text, ""}), do: []
+  defp clean({k, ""}) when k in [:text, :cdata], do: []
+  defp clean({:cdata, t}), do: [{:cdata, xml_chars(t)}]
   defp clean({:text, t}), do: [{:text, xml_chars(t)}]
 
   defp clean({name, attrs, kids}) do
     kids = kids |> Enum.flat_map(&clean/1) |> merge_texts()
 
     if xml_name?(name) do
-      attrs = for {k, v} <- Enum.uniq_by(attrs, &elem(&1, 0)), xml_name?(k), do: {k, xml_chars(v)}
+      attrs = for {k, v} <- Enum.uniq_by(attrs, &elem(&1, 0)), xml_name?(k), do: {k, v && xml_chars(v)}
       [{name, attrs, kids}]
     else
       kids
@@ -387,12 +399,12 @@ defmodule RuBEAM.Native.HTML do
 
   # --- output -------------------------------------------------------------------
 
-  defp xml({:text, t}), do: RuBEAM.Native.XML.esc(t)
+  defp xml({k, t}) when k in [:text, :cdata], do: RuBEAM.Native.XML.esc(t)
   # "--" can't appear in an XML comment
   defp xml({:comment, t}), do: ["<!--", String.replace(t, "--", "- -"), "-->"]
 
   defp xml({name, attrs, kids}) do
-    ["<", name, Enum.map(attrs, fn {k, v} -> [" ", k, "=\"", RuBEAM.Native.XML.esc_attr(v), "\""] end), ">",
+    ["<", name, Enum.map(attrs, fn {k, v} -> [" ", k, "=\"", RuBEAM.Native.XML.esc_attr(v || ""), "\""] end), ">",
      Enum.map(kids, &xml/1), "</", name, ">"]
   end
 

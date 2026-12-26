@@ -102,7 +102,9 @@ time (signatures are only checked at runtime), `case/in` pattern matching, modul
 inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
 an app server that keeps app-object state across requests,
 ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats, more native shims,
-and `Nokogiri::HTML5` (gumbo's spec parser).
+and `Nokogiri::HTML5` (gumbo's spec parser). So `Rails::HTML5`'s sanitizers have their lists (`allowed_tags`) but
+sanitizing with them raises: Rails picks `Rails::HTML4`'s here (`best_supported_vendor`), which give CRuby's output
+(`test/rails/views_sanitize.rb`).
 
 `author.posts` is an `ActiveRecord::AssociationRelation` where Rails makes a per-model subclass
 (`Post::ActiveRecord_AssociationRelation`), as every relation class is (see `DelegateCache`).
