@@ -5,7 +5,7 @@ require_relative "responses_app/config/environment"
 require "rack/mock"
 
 request = Rack::MockRequest.new(Rails.application)
-%w[/notes /notes?name=a /notes/1?name=a /notes/new /quiet?name=a].each do |path|
+%w[/notes /notes?name=a /notes/1?name=a /notes/new /quiet?name=a /links?name=a].each do |path|
   response = request.get(path, "HTTP_HOST" => "localhost", "HTTP_X_REQUEST_ID" => "id-1")
   puts "== #{path} #{response.status}"
   response.headers.except("x-runtime", "set-cookie", ("etag" if path == "/notes/new")).sort.each { |k, v| puts "#{k}: #{v.inspect}" }
@@ -13,4 +13,6 @@ request = Rack::MockRequest.new(Rails.application)
 end
 
 p request.get("/notes", "HTTP_HOST" => "localhost")["x-request-id"].size
+p ActionCable.server.pubsub.class
+ActionCable.server.broadcast("notes", { a: 1 })
 puts Rails.application.middleware.map(&:name)

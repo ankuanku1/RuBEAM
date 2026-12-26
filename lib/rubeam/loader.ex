@@ -1040,7 +1040,8 @@ defmodule RuBEAM.Loader do
       {before, [init | rest]} = Enum.split(stmts, at)
       shims = for {railtie, shim} <- [{"action_controller", "app_routes"}, {"action_mailer", "mailer_routes"}],
                   Enum.any?(seen, &String.ends_with?(&1, "/#{railtie}/railtie.rb")), do: %{require_node("rubeam/" <> shim) | "name" => "require"}
-      {routes, seen} = expand_stmts(shims, file, load_path, seen)
+      shims = shims ++ if(Enum.any?(seen, &String.ends_with?(&1, "/action_cable/engine.rb")), do: cable_adapter(root), else: [])
+      {routes, seen} = expand_stmts(shims, file, load_path ++ [lib], seen)
 
       {startup, reopened, seen} = startup_files(engine_roots(before) ++ [root], root, load_path ++ [lib], seen)
       {loaded, seen} = files |> Enum.map(fn {dir, rel} -> require_node(Path.join(dir, rel <> ".rb")) end) |> expand_stmts(file, load_path ++ [lib], seen)
@@ -1318,11 +1319,57 @@ defmodule RuBEAM.Loader do
   #  module's last name => the last names of what it extends and includes}
   defp mentioned_consts(stmts, acc), do: mentions(stmts, "", acc)
 
+  # Action Cable requires the adapter config/cable.yml names as it's first used
+  defp cable_adapter(root) do
+    path = Path.join(root, "config/cable.yml")
+
+    with {:ok, yml} <- File.read(path),
+         Process.put(:rubeam_extra_sources, [path | Process.get(:rubeam_extra_sources) || []]),
+         sections = Regex.scan(~r/^(\w+):[ \t]*(?:&(\w+))?.*\n((?:[ \t]+.*\n?|[ \t]*#.*\n|\s*\n)*)/m, yml, capture: :all_but_first),
+         name when name not in [nil, "async", "inline", "test"] <- yml_adapter(sections, RuBEAM.Gemfile.env()) do
+      [%{require_node("action_cable/subscription_adapter/" <> name) | "name" => "require"}]
+    else
+      _ -> []
+    end
+  end
+
+  # (the environment's own, or that of the `<<: *default` it's made from)
+  defp yml_adapter(sections, name) do
+    case Enum.find(sections, fn [key, anchor | _] -> name in [key, "*" <> anchor] end) do
+      [_, _, body] ->
+        case Regex.run(~r/^\s+adapter:\s*["']?(\w+)/m, body) || Regex.run(~r/^\s+<<:\s*(\*\w+)/m, body) do
+          [_, "*" <> _ = ref] -> yml_adapter(sections, ref)
+          [_, adapter] -> adapter
+          nil -> nil
+        end
+
+      nil ->
+        nil
+    end
+  end
+
   defp mentions(%{"type" => t, "constant_path" => cp} = n, lex, acc) when t in ["class_node", "module_node"] do
     name = RuBEAM.Compiler.Namespaces.path_name(cp) || ""
     acc = mentions(cp, lex, acc)
     acc = if n["superclass"], do: n["superclass"] |> mentions(lex, acc) |> ancestor(name, n["superclass"]), else: acc
     mentions(n["body"], if(lex == "", do: name, else: lex <> "::" <> name), acc)
+  end
+
+  # `has_many :variant_records, class_name: "ActiveStorage::VariantRecord"`
+  defp mentions(%{"type" => "assoc_node", "key" => %{"type" => "symbol_node", "unescaped" => "class_name"}, "value" => %{"type" => "string_node", "unescaped" => s}}, lex, acc)
+       when is_binary(s) do
+    if String.match?(s, ~r/\A(::)?[A-Z]\w*(::[A-Z]\w*)*\z/) do
+      s
+      |> String.trim_leading("::")
+      |> String.split("::")
+      |> Enum.reduce(nil, fn
+        c, nil -> %{"type" => "constant_read_node", "name" => c}
+        c, p -> %{"type" => "constant_path_node", "name" => c, "parent" => p}
+      end)
+      |> mentions(lex, acc)
+    else
+      acc
+    end
   end
 
   defp mentions(%{"type" => "constant_path_node", "name" => c, "parent" => p}, lex, {names, anc}) when is_map(p) do

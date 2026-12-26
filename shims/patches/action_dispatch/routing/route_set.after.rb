@@ -11,13 +11,16 @@ module ActionDispatch
     module RouteHelpers
       def method_missing(name, *args, &block)
         helper = _routes.named_routes.helper(name)
-        return super unless helper && (!helper.path || _path_helpers?)
-        helper.call_for(self, name, args)
+        return helper.call_for(self, name, args) if helper && (!helper.path || _path_helpers?)
+        # (`main_app`, `blog`: a mounted engine's name)
+        mounted, script_namer = RouteSet::MountedHelpers.table[name] if args.empty?
+        return super unless mounted
+        RoutesProxy.new(mounted, _routes_context, mounted.url_helpers, script_namer)
       end
 
       def respond_to_missing?(name, include_private = false)
         helper = _routes.named_routes.helper(name)
-        (helper && (!helper.path || _path_helpers?)) || super
+        (helper && (!helper.path || _path_helpers?)) || RouteSet::MountedHelpers.table.key?(name) || super
       end
 
       # (a mailer and its views have the `_url` ones only: rubeam/mailer_routes.rb)

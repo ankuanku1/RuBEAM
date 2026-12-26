@@ -79,7 +79,25 @@ x-rev: nil
 x-version: "0"
 x-xss-protection: "0"
 quiet
+== /links?name=a 200
+cache-control: "max-age=0, private, must-revalidate"
+content-security-policy: "script-src http://localhost/assets/ 'nonce-nonce-for-/links'; object-src 'none'; base-uri 'self'; style-src 'self' https://styles.example/links"
+content-type: "text/html; charset=utf-8"
+etag: "W/\"44fc8ecff70afa9a126e2405bf73b261\""
+feature-policy: "camera 'none'; fullscreen 'self'"
+referrer-policy: "strict-origin-when-cross-origin"
+vary: "Accept, X-Requested-With, Sec-Fetch-Site"
+x-content-type-options: "nosniff"
+x-frame-options: "SAMEORIGIN"
+x-permitted-cross-domain-policies: "none"
+x-request-id: "id-1"
+x-rev: nil
+x-version: "0"
+x-xss-protection: "0"
+[&quot;/notes/1&quot;, &quot;http://localhost/notes&quot;, &quot;/notes/2?a=1&quot;, true, false, true]
 36
+ActionCable::SubscriptionAdapter::Notes
+notes: {"a":1}
 ActionDispatch::Static
 ActionDispatch::Executor
 Rack::Runtime

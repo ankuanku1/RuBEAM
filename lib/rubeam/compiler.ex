@@ -858,7 +858,7 @@ defmodule RuBEAM.Compiler do
   defp schema_readers(file, stmts, classes) do
     with path when path != nil <- RuBEAM.SchemaReaders.path(file) do
       # (a changed cache compiles the program again: RuBEAM.Cache.store)
-      Process.put(:rubeam_extra_sources, [path])
+      Process.put(:rubeam_extra_sources, [path | Process.get(:rubeam_extra_sources) || []])
       src = RuBEAM.SchemaReaders.source(classes, stmts, RuBEAM.SchemaReaders.tables(path), &chain_defines?(classes, &1, &2))
       if System.get_env("RUBEAM_DEBUG_SCHEMA"), do: IO.puts(:stderr, "[schema readers] #{path}\n#{src}")
       src
