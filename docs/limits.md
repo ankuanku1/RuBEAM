@@ -89,6 +89,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
 - `ActionController::Live` and `config.active_record.async_query_executor` raise: a thread would write to a copy of the
   response, or fill in a copy of the result. `load_async` without an executor runs its query when it's called.
+- `to_hash` of an instance of a Hash subclass gives a plain Hash, where CRuby gives the object itself. A response's headers are
+  made so: a middleware finds them by their lowercase names (`headers["vary"]`), and `headers["Vary"]` is nil.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a
   fixture file's ERB, helpers of `ActiveRecord::FixtureSet.context_class` aren't there.
 - Action Cable's broadcasts reach the clients of one server. Several servers would need an adapter that sends
