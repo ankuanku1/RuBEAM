@@ -1,0 +1,18 @@
+"async"
+ActiveJob::QueueAdapters::AsyncAdapter
+true
+36
+["now", 1, false]
+["sooner", 1, false]
+["later", 1, false]
+["from a thread", 1, false]
+[:gave_up, 3, "no ann"]
+[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+4
+[0, 1, 2, 3]
+1
+9
+[:task, 1]
+false
+true
+true

@@ -142,7 +142,9 @@ class Thread
   def initialize(*args, &block)
     raise ThreadError, "must be called with a block" unless block
     @report_on_exception = Thread.report_on_exception
-    @pid = __native__(:Thread, :start, block, args)
+    # (`&:perform` is a name, looked up where it's called)
+    run = block.is_a?(Proc) && !block.lambda? ? block : proc { |*given| block.call(*given) }
+    @pid = __native__(:Thread, :start, run, args)
   end
 
   def self.start(*args, &block) = new(*args, &block)

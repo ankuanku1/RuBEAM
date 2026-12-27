@@ -403,7 +403,8 @@ has no identity to be collected on its own (`shims/patches/action_view/template/
 The parts of these that [Campfire](https://github.com/basecamp/once-campfire) needs, being added one
 by one. Each has a script in `test/rails/` that prints what CRuby does:
 
-- **Active Job** (`aj_basics`): the inline and test adapters, callbacks, `discard_on`, `rescue_from`,
+- **Active Job** (`aj_basics`, `aj_async`): the async adapter (the default: a pool of threads in the server,
+  `wait:` too), the inline and test adapters, callbacks, `discard_on`, `rescue_from`,
   `after_discard`, arguments and GlobalIDs. A job is a `RuBEAM::Holder`, since its callbacks and
   handlers change it, and so is the test adapter. An Array carries no `ruby2_keywords` mark, so a
   job's last symbol-keyed Hash is passed as keywords when its `perform` takes some, and as a Hash

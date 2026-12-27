@@ -34,7 +34,8 @@ module Concurrent
 
     def post(*args, &task)
       raise ArgumentError, "no block given" unless task
-      return true if __native__(:ThreadPool, :post, @pool, args, task)
+      # (a block given as `&:perform` is a name, looked up where it's called)
+      return true if __native__(:ThreadPool, :post, @pool, args, proc { |*given| task.call(*given) })
 
       case @fallback_policy
       when :abort then raise RejectedExecutionError
