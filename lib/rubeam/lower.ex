@@ -1869,6 +1869,15 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  # `config.autoload_paths += %w[…]` in a class's body: the setter, with the sum
+  defp body_stmt_plain(%{"type" => "call_operator_write_node", "receiver" => %{"type" => "call_node", "receiver" => nil, "arguments" => nil, "block" => nil} = r} = n, owner) do
+    l = n["line"]
+    call = fn recv, name, args -> %{"type" => "call_node", "receiver" => recv, "name" => name, "block" => nil, "line" => l,
+                                    "arguments" => args && %{"type" => "arguments_node", "line" => l, "arguments" => args}} end
+    sum = call.(call.(r, n["read_name"], nil), n["binary_operator"] || n["operator"], [n["value"]])
+    body_stmt(call.(r, n["write_name"], [sum]), owner)
+  end
+
   defp body_stmt_plain(st, owner), do: body_stmt2(st, owner)
 
   defp delegate_defs(syms, opts, c, owner) do

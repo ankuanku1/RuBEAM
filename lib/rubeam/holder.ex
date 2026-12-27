@@ -200,6 +200,17 @@ defmodule RuBEAM.Holder do
     v
   end
 
+  @doc """
+  What this process has set on objects published to all of them: [[the names of the
+  object's instance variables, those set]]. A request that works out a setting and
+  keeps it so (`@app_env_config ||= …`) keeps it for itself: the next one does it again.
+  """
+  def set_here do
+    for {{:rubeam_holder, id}, st} <- :erlang.get(), base = :persistent_term.get({:rubeam_holder, id}, nil), base != nil,
+        set = (for {k, v} <- st, not match?(%{^k => ^v}, base), do: Atom.to_string(k)), set != [],
+        do: [base |> Map.keys() |> Enum.map(&Atom.to_string/1) |> Enum.sort(), Enum.sort(set)]
+  end
+
   # --- moving between processes -------------------------------------------
   # A connection's state is big (types, schema, configuration) and goes to the
   # pool and back for every request, nearly all of it unchanged. So the first

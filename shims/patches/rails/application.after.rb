@@ -83,3 +83,19 @@ module Rails
     end
   end
 end
+
+# RuBEAM: the settings a request's env starts with, worked out by the first one, as
+# in Rails, and published: kept on the application by a request alone, every request
+# made them again (the parameter filters' regexps, the keys).
+module Rails
+  class Application
+    alias_method :__rails_env_config, :env_config
+
+    def env_config
+      return @app_env_config if @app_env_config
+      made = __rails_env_config
+      __native__(:Holder, :publish, self) if @initialized
+      made
+    end
+  end
+end
