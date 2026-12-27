@@ -14,3 +14,18 @@ module AbstractController
     end
   end
 end
+
+# RuBEAM: the kept path is asked for first. Rails asks `anonymous?` first,
+# 0.4 us here; an anonymous class never keeps one.
+module AbstractController
+  class Base
+    class << self
+      def controller_path
+        found = @controller_path
+        return found if found
+
+        @controller_path = name.delete_suffix("Controller").underscore.freeze unless anonymous?
+      end
+    end
+  end
+end

@@ -127,3 +127,41 @@ module ActionView
     end
   end
 end
+
+# RuBEAM: a request looks up the same few templates every time (its view, each
+# layout its controller may have, its partials), 2.5 us each: the details
+# merged and hashed, the prefixes gone through, the details compared. What a
+# search finds follows from the resolvers, the details and what's asked for,
+# until a resolver's cache is cleared (as when views are reloaded), so it's
+# kept by those (RuBEAM::Native::View.template_found), a search that found
+# nothing too, as Rails' resolvers keep both. Only for Rails' own resolver
+# over files, with the cache on, and no option but `formats`.
+module ActionView
+  class LookupContext
+    module ViewPaths
+      alias_method :__rails_find, :find
+      alias_method :__rails_find!, :find!
+
+      def find(name, prefixes = [], partial = false, keys = [], options = {})
+        paths = @view_paths.__rubeam_key
+        at = self.details_key if paths && (options.empty? || (options.size == 1 && options.key?(:formats)))
+        return __rails_find(name, prefixes, partial, keys, options) unless at
+
+        id = at.__rubeam_id
+        formats = options.empty? ? false : options[:formats]
+        found = __native__(:View, :template_found, paths, id, name, prefixes, partial, keys, formats)
+        return found unless :__missing__ == found
+
+        # (read before the search: one that a clear overtakes isn't kept)
+        version = __native__(:View, :templates_version)
+        found = __rails_find(name, prefixes, partial, keys, options)
+        __native__(:View, :template_keep, version, paths, id, name, prefixes, partial, keys, formats, found)
+      end
+
+      def find!(name, prefixes = [], partial = false, keys = [], options = {})
+        find(name, prefixes, partial, keys, options) || __rails_find!(name, prefixes, partial, keys, options)
+      end
+      alias :find_template :find!
+    end
+  end
+end
