@@ -1,0 +1,16 @@
+2
+{marked: true}
+worked out
+[:html]
+[:html]
+{"a" => 1, "formats" => [:html]}
+"called"
+{"a" => 1, "app" => true}
+:none
+:none
+{"a" => 1, "app" => true, "yielded" => :none, "safe" => :none}
+{worked: :x, x: "x"}
+{worked: :y, added: "y"}
+{worked: :z, added: "z"}
+1
+{q: 1}

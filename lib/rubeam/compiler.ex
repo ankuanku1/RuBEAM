@@ -6481,7 +6481,8 @@ defmodule RuBEAM.Compiler do
     {bq, tag, ctx} = c_block_arg(n["block"], ctx)
     bq = bq || nil
     kw = kw || nil
-    {args_pre, aq, kw, bq} = if n["__recv"] == nil, do: args_first(n, aq, kw, bq), else: {[], aq, kw, bq}
+    {args_pre, aq, kw, bq} = if n["__recv"] == nil, do: args_first(n, m, aq, kw, bq, ctx), else: {[], aq, kw, bq}
+    {args_pre, aq, held_args} = hold_ivar_args(n, m, args_pre, aq, ctx)
     recv = n["receiver"]
     {rq, ctx} = if recv == nil, do: {self_var(), ctx}, else: c(n["__recv"] || recv, ctx)
 
@@ -6495,6 +6496,11 @@ defmodule RuBEAM.Compiler do
           {{o, rq}, o}
 
         m.self and match?(%{"type" => t} when t in ["constant_read_node", "constant_path_node"], recv) and n["__recv"] == nil ->
+          o = tmp()
+          {{o, rq}, o}
+
+        # see `given` below
+        ivar_moves?(recv, ctx) and n["__recv"] == nil ->
           o = tmp()
           {{o, rq}, o}
 
@@ -6533,9 +6539,12 @@ defmodule RuBEAM.Compiler do
 
     # `@h.fetch(k) { @h[k] = 1 }`: the block writes the receiver's variable, and
     # the call hands back what it was given, which mustn't undo that. So what it
-    # was given is held, and only a receiver the call changed is stored
+    # was given is held, and only a receiver the call changed is stored.
+    # (On a holder anything the call runs may have changed the ivar, a block
+    # passed on as well: `@env.fetch(name, &block)`, Rack's fetch_header)
     {broke_pre, rq, given} =
       cond do
+        ivar_moves?(recv, ctx) and (orig != nil or var_q?(rq)) -> {broke_pre, rq, if(orig, do: elem(orig, 0), else: rq)}
         not block_writes?(recv, n["block"]) -> {broke_pre, rq, nil}
         broke != nil -> {broke_pre, rq, rq}
         true -> (g = tmp(); {broke_pre ++ [quote(do: unquote(g) = unquote(rq))], g, g})
@@ -6749,10 +6758,11 @@ defmodule RuBEAM.Compiler do
 
           %{"type" => "instance_variable_read_node", "name" => iv} = arg ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
-              [elem(set_ivar(iv, unvec_q(got), ctx), 0)]
+              set = elem(set_ivar(iv, unvec_q(got), ctx), 0)
+              [if(held_args[pos], do: unless_holder(unvec_q(got), held_args[pos], set), else: set)]
             else
               # only an argument that really changed is an error to write back
-              {cur, _} = node("instance_variable_read_node", arg, ctx)
+              cur = held_args[pos] || elem(node("instance_variable_read_node", arg, ctx), 0)
               val = unvec_q(got)
               [quote(do: if(unquote(val) !== unquote(cur), do: unquote(elem(set_ivar(iv, val, ctx), 0))))]
             end
@@ -6771,13 +6781,38 @@ defmodule RuBEAM.Compiler do
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
     done = (core_read(call, name, slow, orig) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
-    done = if args_pre == [], do: done, else: block(args_pre ++ [done])
-
-    case orig do
-      {o, q} -> {block([quote(do: unquote(o) = unquote(q)), done]), ctx}
-      nil -> {done, ctx}
-    end
+    hold = if orig, do: [quote(do: unquote(elem(orig, 0)) = unquote(elem(orig, 1)))], else: []
+    # (an ivar is read after the arguments, which may change it: args_first)
+    before = if ivar_moves?(recv, ctx), do: args_pre ++ hold, else: hold ++ args_pre
+    {if(before == [], do: done, else: block(before ++ [done])), ctx}
   end
+
+  # Can an ivar change while a call it is given to runs, other than by what the
+  # call hands back? A holder's (whatever the call reaches may have the holder),
+  # and a class's.
+  defp ivar_moves?(%{"type" => "instance_variable_read_node"}, ctx), do: ctx.kind != :instance or RuBEAM.Holder.mode()
+  defp ivar_moves?(_, _), do: false
+
+  # `app.call(@env)`: what the app changed in @env itself mustn't be undone by the
+  # @env the call hands back. So the arguments the call may change are held, as a
+  # receiver is, and only one it changed is stored: {code before, args, %{position => held}}
+  defp hold_ivar_args(n, m, pre, aq, ctx) when is_list(aq) do
+    Enum.reduce(m.inout, {pre, aq, %{}}, fn pos, {pre, aq, held} ->
+      q = Enum.at(aq, pos)
+
+      cond do
+        q == nil or not ivar_moves?(RuBEAM.Mutation.arg_at(n, pos), ctx) -> {pre, aq, held}
+        # (named by args_first: read after the arguments that follow it too)
+        var_q?(q) ->
+          {read, rest} = Enum.split_with(pre, &match?({:=, _, [^q, _]}, &1))
+          {rest ++ read, aq, Map.put(held, pos, q)}
+
+        true -> (t = tmp(); {pre ++ [quote(do: unquote(t) = unquote(q))], List.replace_at(aq, pos, t), Map.put(held, pos, t)})
+      end
+    end)
+  end
+
+  defp hold_ivar_args(_, _, pre, aq, _), do: {pre, aq, %{}}
 
   defp block_writes?(%{"type" => "local_variable_read_node", "name" => l}, %{"type" => "block_node"} = b), do: MapSet.member?(assigned(b), l)
   defp block_writes?(%{"type" => "instance_variable_read_node"}, %{"type" => "block_node"} = b), do: MapSet.member?(assigned(b), "__self__")
@@ -8142,7 +8177,7 @@ defmodule RuBEAM.Compiler do
     {rq, ctx} = c(n["receiver"], ctx)
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
     {bq, tag, ctx} = c_block_arg(n["block"], ctx)
-    {pre, aq, kw, bq} = args_first(n, aq, kw, bq)
+    {pre, aq, kw, bq} = args_first(n, %{inout: []}, aq, kw, bq, ctx)
     apart = if n["receiver"]["type"] == "self_node", do: [], else: hidden(ctx, n["name"])
 
     {pre, rq, aq, kw, bq, blk_pre} =
@@ -8195,18 +8230,26 @@ defmodule RuBEAM.Compiler do
   # `response << BodyProxy.new(response.pop)`: an argument that changes the
   # receiver's variable is evaluated first, so the call gets the receiver as
   # the argument left it (Ruby's receiver is the object, changed in place)
-  defp args_first(%{"receiver" => %{"type" => "local_variable_read_node", "name" => l}} = n, aq, kw, bq) do
-    # (the block stays in the call: a block that breaks is compiled inside
-    # the call's break box)
-    if MapSet.member?(assigned(n["arguments"]), l) do
+  # So is one that may change an ivar the call may change too (see ivar_moves?),
+  # `@env[k] = work_out(k)`, `x.add(@env, work_out)`: the ivar is read after it
+  defp args_first(n, m, aq, kw, bq, ctx) do
+    args = n["arguments"]
+
+    first? =
+      case n["receiver"] do
+        %{"type" => "local_variable_read_node", "name" => l} -> MapSet.member?(assigned(args), l)
+        r -> ivar_moves?(r, ctx) and calls?(args)
+      end or (Enum.any?(m.inout, &ivar_moves?(RuBEAM.Mutation.arg_at(n, &1), ctx)) and calls?(args))
+
+    if first? do
+      # (the block stays in the call: a block that breaks is compiled inside
+      # the call's break box)
       {pre, aq, kw, nil} = once(aq, kw, nil)
       {pre, aq, kw, bq}
     else
       {[], aq, kw, bq}
     end
   end
-
-  defp args_first(_n, aq, kw, bq), do: {[], aq, kw, bq}
 
   # A holder (RuBEAM.Holder) changes in place and a call hands back the same
   # handle: nothing to store back, which skips reading and comparing its state.

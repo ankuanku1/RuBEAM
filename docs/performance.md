@@ -1147,5 +1147,15 @@ request's env starts with, `Importmap::Map` (the page's ETag needs it: 208 asset
 request) and the message verifiers. `ENV["X"]` and `ENV.fetch("X", …)` ask for one variable (55 -> 0.25 µs) and don't
 make a hash of all of them.
 
+A request also worked out its `formats` twice: `fetch_header(name, &block)` stored `@env` back as it was before the
+call, without the header its block had set. A call on an ivar now stores it back only if the call changed it, compared
+with what it was given and not with what the ivar holds by then. `@env` writes went from 13 to 10 a request, holder
+writes that change nothing from 29 to 15 on `/posts`; the time is the same within the noise (346-353 against 349-363
+µs for `/posts/3`, load average 5-6).
+
+The writes that are left aren't worth gathering. Of about 90 holder writes a page, 16 follow one to the same object in
+the same method with no read between: joined, about 1 µs. The ten `@env` writes cost 5.5 µs in all, mostly the copy of
+the hash (90-210 ns) and the holder's write (70 ns).
+
 A page Campfire has in its cache: 20.7 -> 3.4 ms in one process (CRuby 0.8), 20.5 -> 5.4 ms through HTTP (CRuby on
 Puma 0.9), load average 7-14.
