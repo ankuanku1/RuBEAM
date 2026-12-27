@@ -76,6 +76,13 @@ for its RBS comments). Besides the [ActiveSupport and tzinfo ones](rails.md#acti
   `p`/`li`/`td`/`tr`/…, raw `script`/`style`, character references, an `html`/`head`/`body`
   wrapper. It is not the full HTML5 tree-construction algorithm, so badly misnested markup can
   come out shaped differently.
+- `Nokogiri::HTML5` is parsed by lexbor, in C, through [lazy_html](https://github.com/dashbitco/lazy_html)'s NIF
+  (`native/html5.ex`): the HTML standard's own algorithm, with Nokogiri's limits (400 levels, 400 attributes). Rails'
+  sanitizers use it, as on CRuby. Of 7,500 random pieces of markup, 98% give Nokogiri's own output
+  (`test/fixtures/nokogiri_html5.rb`, `test/rails/views_sanitize_html5.rb`). The rest: lexbor follows the newer rules
+  for what a `<select>` may hold; a CDATA section in an `<svg>` or a `<math>` is written as escaped text; an `<image>`
+  straight inside a `<table>` is dropped. Markup given to an element that's read in its own way (`tr.inner_html =
+  "<td>…"`, `table`, `select`, `textarea`, svg's and math's) raises, and so does `to_xml`.
 - XPath 1.0 (`native/xpath.ex`) and CSS selectors (`native/css.ex`) run on RuBEAM's own node
   table: all axes but `namespace`, the core function library, `tag#id.class[attr^=v]`,
   combinators, and `:nth-child`/`:not`/`:first-child`/….

@@ -109,10 +109,8 @@ Persistent vectors for every `Array` (only vec-mode locals have them) and a map-
 time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,
 inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
 an app server that keeps app-object state across requests,
-ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats, more native shims,
-and `Nokogiri::HTML5` (gumbo's spec parser). So `Rails::HTML5`'s sanitizers have their lists (`allowed_tags`) but
-sanitizing with them raises: Rails picks `Rails::HTML4`'s here (`best_supported_vendor`), which give CRuby's output
-(`test/rails/views_sanitize.rb`).
+ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats and
+more native shims.
 
 An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy:
 `Store.instance.write(:a, 1)` changes the copy, and **nothing says so**, while `Store::INSTANCE.write(:a, 1)` changes
