@@ -98,21 +98,13 @@ fails	string/bytesplice	String#bytesplice with multibyte characters replaces wit
 fails	string/bytesplice	String#bytesplice with multibyte characters replaces with str range
 fails	string/bytesplice	String#bytesplice with multibyte characters treats negative length for range as 0
 fails	string/bytesplice	String#bytesplice with multibyte characters treats negative length for str range as 0
-fails	string/capitalize	String#capitalize ASCII-only case mapping does not capitalize non-ASCII characters
-fails	string/capitalize	String#capitalize ASCII-only case mapping handles non-ASCII substrings properly
-fails	string/capitalize	String#capitalize does not allow invalid options
-fails	string/capitalize	String#capitalize does not allow the :fold option for upcasing
 fails	string/capitalize	String#capitalize full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/capitalize	String#capitalize full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/capitalize	String#capitalize full Unicode case mapping adapted for Lithuanian does not allow any other additional option
 fails	string/capitalize	String#capitalize full Unicode case mapping adapted for Turkic languages allows Lithuanian as an extra option
 fails	string/capitalize	String#capitalize full Unicode case mapping adapted for Turkic languages capitalizes ASCII characters according to Turkic semantics
 fails	string/capitalize	String#capitalize full Unicode case mapping adapted for Turkic languages does not allow any other additional option
-fails	string/capitalize	String#capitalize! does not allow invalid options
-fails	string/capitalize	String#capitalize! does not allow the :fold option for upcasing
 fails	string/capitalize	String#capitalize! full Unicode case mapping works for non-ascii-compatible encodings
-fails	string/capitalize	String#capitalize! modifies self in place for ASCII-only case mapping does not capitalize non-ASCII characters
-fails	string/capitalize	String#capitalize! modifies self in place for ASCII-only case mapping works for non-ascii-compatible encodings
 fails	string/capitalize	String#capitalize! modifies self in place for full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/capitalize	String#capitalize! modifies self in place for full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/capitalize	String#capitalize! modifies self in place for full Unicode case mapping adapted for Lithuanian does not allow any other additional option
@@ -123,14 +115,9 @@ fails	string/capitalize	String#capitalize! raises a FrozenError when self is fro
 fails	string/case_compare	String#=== is an alias of String#==
 fails	string/casecmp	String#casecmp independent of case returns nil if incompatible encodings
 fails	string/casecmp	String#casecmp independent of case tries to convert other to string using to_str
-fails	string/casecmp	String#casecmp independent of case when comparing a subclass instance returns -1 when less than other
-fails	string/casecmp	String#casecmp independent of case when comparing a subclass instance returns 0 when equal to other
-fails	string/casecmp	String#casecmp independent of case when comparing a subclass instance returns 1 when greater than other
 fails	string/casecmp	String#casecmp? independent of case case folds
 fails	string/casecmp	String#casecmp? independent of case returns nil if incompatible encodings
 fails	string/casecmp	String#casecmp? independent of case tries to convert other to string using to_str
-fails	string/casecmp	String#casecmp? independent of case when comparing a subclass instance returns false when not equal to other
-fails	string/casecmp	String#casecmp? independent of case when comparing a subclass instance returns true when equal to other
 fails	string/center	String#center with length, padding with width returns a String in the same encoding as the original
 fails	string/center	String#center with length, padding with width, pattern raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/center	String#center with length, padding with width, pattern returns a String in the compatible encoding
@@ -202,20 +189,12 @@ fails	string/delete_suffix	String#delete_suffix does not remove partial bytes, o
 design	string/delete_suffix	String#delete_suffix doesn't set $~
 design	string/delete_suffix	String#delete_suffix returns a copy of the string, when the suffix isn't found
 design	string/delete_suffix	String#delete_suffix! doesn't set $~
-fails	string/downcase	String#downcase ASCII-only case mapping does not downcase non-ASCII characters
-fails	string/downcase	String#downcase ASCII-only case mapping works with substrings
-fails	string/downcase	String#downcase case folding case folds special characters
-fails	string/downcase	String#downcase does not allow invalid options
 fails	string/downcase	String#downcase full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/downcase	String#downcase full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/downcase	String#downcase full Unicode case mapping adapted for Lithuanian does not allow any other additional option
 fails	string/downcase	String#downcase full Unicode case mapping adapted for Turkic languages allows Lithuanian as an extra option
 fails	string/downcase	String#downcase full Unicode case mapping adapted for Turkic languages does not allow any other additional option
 fails	string/downcase	String#downcase full Unicode case mapping adapted for Turkic languages downcases characters according to Turkic semantics
-fails	string/downcase	String#downcase! ASCII-only case mapping does not downcase non-ASCII characters
-fails	string/downcase	String#downcase! ASCII-only case mapping works for non-ascii-compatible encodings
-fails	string/downcase	String#downcase! case folding case folds special characters
-fails	string/downcase	String#downcase! does not allow invalid options
 fails	string/downcase	String#downcase! full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/downcase	String#downcase! full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/downcase	String#downcase! full Unicode case mapping adapted for Lithuanian does not allow any other additional option
@@ -252,19 +231,15 @@ fails	string/each_grapheme_cluster	String#each_grapheme_cluster (:each_grapheme_
 fails	string/each_grapheme_cluster	String#each_grapheme_cluster (:each_grapheme_cluster) returns individual chars for dummy encodings
 fails	string/each_grapheme_cluster	String#each_grapheme_cluster (:each_grapheme_cluster) uses the String's encoding to determine what characters it contains
 fails	string/each_grapheme_cluster	String#each_grapheme_cluster (:each_grapheme_cluster) when no block is given returns an enumerator
-fails	string/each_line	String#each_line (:each_line) accepts a string separator
 fails	string/each_line	String#each_line (:each_line) does not care if the string is modified while substituting
 fails	string/each_line	String#each_line (:each_line) does not split lines for dummy UTF-16
 fails	string/each_line	String#each_line (:each_line) passes self as a whole to the block if the separator is nil
 fails	string/each_line	String#each_line (:each_line) raises Encoding::ConverterNotFoundError for dummy UTF-7
 fails	string/each_line	String#each_line (:each_line) raises a TypeError when the separator can't be converted to a string
 fails	string/each_line	String#each_line (:each_line) raises a TypeError when the separator is a symbol
-fails	string/each_line	String#each_line (:each_line) splits self using the supplied record separator and passes each substring to the block
 fails	string/each_line	String#each_line (:each_line) tries to convert the separator to a string using to_str
 fails	string/each_line	String#each_line (:each_line) uses $/ as the separator when none is given
-fails	string/each_line	String#each_line (:each_line) when `chomp` keyword argument is passed ignores new line characters when separator is specified
 fails	string/each_line	String#each_line (:each_line) when `chomp` keyword argument is passed removes new line characters when separator is not specified
-fails	string/each_line	String#each_line (:each_line) when `chomp` keyword argument is passed removes only specified separator
 fails	string/each_line	String#each_line (:each_line) when no block is given returned Enumerator size should return nil
 fails	string/each_line	String#each_line (:each_line) when no block is given returns an enumerator
 fails	string/each_line	String#each_line (:each_line) when passed '' (paragraph mode, broken by 2 or more successive newlines) handles \r\n-style newlines
@@ -279,7 +254,6 @@ fails	string/element_reference	String#[] with Regexp, group (:[]) returns the in
 fails	string/element_reference	String#[] with Regexp, group (:[]) returns the last capture for duplicate names
 fails	string/element_reference	String#[] with Regexp, index (:[]) returns nil if the index is larger than the number of captures
 design	string/element_reference	String#[] with String (:[]) doesn't set $~
-fails	string/element_reference	String#[] with String (:[]) returns a String instance when given a subclass instance
 fails	string/element_reference	String#[] with index, length (:[]) raises a RangeError if the index or length is too big
 fails	string/element_reference	String#[] with index, length (:[]) raises a RangeError if the index or length is too small
 fails	string/element_reference	String#[] with index, length (:[]) raises a TypeError when idx or length can't be converted to an integer
@@ -341,7 +315,6 @@ design	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) re
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) uses the String's encoding to determine what characters it contains
 fails	string/gsub	String#gsub with pattern and Hash sets $~ to MatchData of last match and nil when there's none for access from outside
 design	string/gsub	String#gsub with pattern and block converts the block's return value to a string using to_s
-fails	string/gsub	String#gsub with pattern and block does not set $~ for procs created from methods
 fails	string/gsub	String#gsub with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
 fails	string/gsub	String#gsub with pattern and block replaces the incompatible part properly even if the encodings are not compatible
 fails	string/gsub	String#gsub with pattern and block restores $~ after leaving the block
@@ -463,7 +436,6 @@ fails	string/plus	String#+ (:+) when the argument is in an ASCII-incompatible en
 fails	string/plus	String#+ converts any non-String argument with #to_str
 fails	string/prepend	String#prepend converts the given argument to a String using to_str
 fails	string/prepend	String#prepend raises a TypeError if the given argument can't be converted to a String
-fails	string/prepend	String#prepend works when given a subclass instance
 fails	string/replace	String#replace (:replace) carries over the encoding invalidity
 fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance that is modified
 fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance when self-replacing
@@ -487,12 +459,7 @@ design	string/rpartition	String#rpartition with String returns new object if doe
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/rstrip	String#rstrip! raises an Encoding::CompatibilityError if the last non-space codepoint is invalid
-fails	string/scan	String#scan does not raise any errors when passed a multi-byte string
-fails	string/scan	String#scan scans for occurrences of the string if pattern is a string
 fails	string/scan	String#scan sets $~ to MatchData of last match and nil when there's none
-fails	string/scan	String#scan tries to convert pattern to a string via to_str
-fails	string/scan	String#scan with pattern and block restores $~ after leaving the block
-fails	string/scan	String#scan with pattern and block sets $~ for access from the block
 fails	string/scan	String#scan with pattern and block sets $~ to MatchData of last match and nil when there's none for access from outside
 fails	string/scrub	String#scrub with a block replaces invalid byte sequences
 fails	string/scrub	String#scrub with a block replaces invalid byte sequences using a custom encoding
@@ -538,16 +505,12 @@ fails	string/sub	String#sub! with pattern and Hash sets $~ to MatchData of first
 fails	string/succ	String#succ adds an additional character (just left to the last increased one) if there is a carry and no character left to increase
 fails	string/succ	String#succ increases the next best character if there is a carry for non-alphanumerics
 fails	string/sum	String#sum returns sum of the bytes in self if n less or equal to zero
-fails	string/swapcase	String#swapcase does not allow invalid options
-fails	string/swapcase	String#swapcase does not allow the :fold option for upcasing
 fails	string/swapcase	String#swapcase full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/swapcase	String#swapcase full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/swapcase	String#swapcase full Unicode case mapping adapted for Lithuanian does not allow any other additional option
 fails	string/swapcase	String#swapcase full Unicode case mapping adapted for Turkic languages allows Lithuanian as an extra option
 fails	string/swapcase	String#swapcase full Unicode case mapping adapted for Turkic languages does not allow any other additional option
 fails	string/swapcase	String#swapcase full Unicode case mapping adapted for Turkic languages swaps case of ASCII characters according to Turkic semantics
-fails	string/swapcase	String#swapcase! does not allow invalid options
-fails	string/swapcase	String#swapcase! does not allow the :fold option for upcasing
 fails	string/swapcase	String#swapcase! full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/swapcase	String#swapcase! full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/swapcase	String#swapcase! full Unicode case mapping adapted for Lithuanian does not allow any other additional option
@@ -668,21 +631,13 @@ fails	string/unpack1	String#unpack1 returns the first value of #unpack
 fails	string/unpack1	String#unpack1 starts unpacking from the given offset
 fails	string/unpack1	String#unpack1 traits offset as a bytes offset
 fails	string/unpack1	String#unpack1 when the offset is negative raises an ArgumentError
-fails	string/upcase	String#upcase ASCII-only case mapping does not upcase non-ASCII characters
-fails	string/upcase	String#upcase ASCII-only case mapping works with substrings
-fails	string/upcase	String#upcase does not allow invalid options
-fails	string/upcase	String#upcase does not allow the :fold option for upcasing
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Lithuanian does not allow any other additional option
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Turkic languages allows Lithuanian as an extra option
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Turkic languages does not allow any other additional option
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Turkic languages upcases ASCII characters according to Turkic semantics
-fails	string/upcase	String#upcase! does not allow invalid options
-fails	string/upcase	String#upcase! does not allow the :fold option for upcasing
 fails	string/upcase	String#upcase! full Unicode case mapping works for non-ascii-compatible encodings
-fails	string/upcase	String#upcase! modifies self in place for ASCII-only case mapping does not upcase non-ASCII characters
-fails	string/upcase	String#upcase! modifies self in place for ASCII-only case mapping works for non-ascii-compatible encodings
 fails	string/upcase	String#upcase! modifies self in place for full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/upcase	String#upcase! modifies self in place for full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/upcase	String#upcase! modifies self in place for full Unicode case mapping adapted for Lithuanian does not allow any other additional option
