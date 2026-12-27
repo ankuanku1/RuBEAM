@@ -67,6 +67,10 @@ of 3 s a cell, each warmed up with as many connections but the "first" one. Appl
 \* Falcon closed connections: wrk counted 30-2,600 read errors a round on the pages and 10,000-15,000
 on computing. \*\* 26-43 requests timed out.
 
+The README's table is a newer run, on an Apple M1 Max, 2026-12-27, load average 4-8: medians of three rounds, its memory
+from the one round that went up to 256 connections. It's from before [a heap the VM can reuse](#a-heap-the-vm-can-reuse), which
+gave RuBEAM about 9% more pages/s: two runs since, on a busy machine (load average 7-20), were too noisy to replace it.
+
 - **Plain pages:** Puma and Falcon answer 1.15-1.35 times as many requests with 32 or 256 connections,
   and 1.9-2.5 times as many with one.
 - **Computing** (`/compute`: the same Ruby, 1.3 ms in a fresh process on either, its answer the same):
@@ -283,6 +287,23 @@ the rest, load average 4-8.)
 
 RuBEAM uses more than one core for that; a process of CRuby can't.
 
+As in production, `N=8 zsh bench/cable/run.sh`: Puma (3 threads each) and Falcon run 8 processes with a Redis
+between them, RuBEAM is still one process without one. 1,000 connections, medians of three alternating rounds with their
+ranges, Apple M1 Max, 2026-12-27, load average 4-7 (Redis' own memory and CPU aren't counted):
+
+| | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|
+| broadcasts in a row, messages/s delivered | 522,570 (518,209-571,150) | 129,943 (128,794-131,476) | 118,065 (117,681-118,204) |
+| one broadcast reaches everyone, ms | 18.2 (16.5-18.4) | 26.0 (24.1-27.7) | 24.4 (19.6-27.2) |
+| actions called and answered, 50 clients, /s | 56,410 (56,246-57,291) | 30,578 (30,509-32,216) | 30,054 (28,650-30,191) |
+| connections opened and subscribed, /s | 3,254 (3,198-3,533) | 1,935 (1,912-1,959) | 1,437 (1,356-1,717) |
+| memory of the server, MB, with 1,000 connections | 150 | 431 | 484 |
+| the same after all of the above | 173 | 494 | 548 |
+| idle, % of a core | 0.8 | 1.8 | 2.5 |
+
+(`redis-client` 0.19.1 fails with `connection_pool` 3, and every client is dropped: these ran
+with `connection_pool` 2.4.1.)
+
 **Idle connections** get Action Cable's ping every 3 s from one process (`RuBEAM.Native.Heartbeat`), as Rails has
 one thread go through all: it writes to their sockets, and the connections' own processes stay
 hibernated. When each woke for its own, 5,000 took 33-47% of a core, and 24-30% once the VM's schedulers no longer spun
@@ -371,6 +392,28 @@ makes the model load its schema again. A class's writer is now called only when 
 (`Runtime.unchanged?`). The schema cache also forgot primary keys and indexes at once: `@h.fetch(k) { @h[k] = v }`
 lost what the block wrote when some class's `fetch` changes its receiver (`Compiler.block_writes?`). And what
 one process has read of the schema, the others now find (`SchemaCache.shared`).
+
+### By the number of cores
+
+`zsh bench/rails/cores.sh`: n processes for Puma and Falcon, n schedulers for RuBEAM, 8 connections a core.
+Requests/s with the CPU time of a request in brackets, means of two rounds, Apple M1 Max (8 fast cores and
+2 slow), 2026-12-27, load average 4-7, before [a heap the VM can reuse](#a-heap-the-vm-can-reuse):
+
+| | cores | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|---:|
+| `/posts` | 1 | 2,059 (0.46 ms) | 5,573 (0.18 ms) | 4,137 (0.24 ms) |
+| | 2 | 3,915 (0.48 ms) | 6,880 (0.29 ms) | 6,871 (0.29 ms) |
+| | 4 | 7,529 (0.50 ms) | 10,926 (0.36 ms) | 11,550 (0.34 ms) |
+| | 6 | 10,506 (0.53 ms) | 13,844 (0.43 ms) | 14,832 (0.40 ms) |
+| `/posts/3` | 1 | 2,432 (0.38 ms) | 7,349 (0.13 ms) | 5,112 (0.19 ms) |
+| | 6 | 12,217 (0.46 ms) | 16,465 (0.36 ms) | 17,281 (0.34 ms) |
+| `/compute` | 1 | 681 (1.20 ms) | 806 (1.25 ms) | 800 (1.25 ms) |
+| | 6 | 3,971 (1.38 ms) | 4,349 (1.37 ms) | 4,443 (1.35 ms) |
+
+On one core Puma answers 2.7 times as many `/posts`, on six 1.3 times. RuBEAM grows 5.1 times from one core to
+six and Puma 2.5, as a request on Puma takes 2.4 times the CPU with six processes that it does with one. On
+`/compute`, which reads no database, all three grow alike, 5.4-5.8 times. What makes a page cost more with more processes
+hasn't been looked into; they share one SQLite file.
 
 ## Queries and records
 
