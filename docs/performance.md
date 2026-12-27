@@ -677,6 +677,16 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `test/rails/lookup_templates.rb` changes the details, the view paths, the files and the caches between
   searches, against CRuby.
 
+- **Templates compiled as they're rendered, once.** A template that isn't compiled with the program (outside
+  the view directories, with declared locals, of another handler such as `builder`) was marked as compiled in
+  the request's own copy of it, so each request ran its handler (Erubi) again, only to find the method there.
+  The method's name and the declared locals are kept (`RuBEAM.Native.Memo`), by the template's text, handler
+  and locals, until a resolver's cache is cleared or a setting changes. A page of four lines,
+  alone: 500-526 → 79-84 µs; with a partial that declares its locals 519-535 → 98-100; from
+  `builder` 502-516 → 142-146 (three alternated rounds, load average 8-9; CRuby with YJIT 58, 68 and 78).
+  Not kept: `render inline:`, whose text can be anything, and a handler that is a lambda (`.ruby`).
+  `test/rails/views_kept.rb` changes the files, the handler and a setting between renders, against CRuby.
+
 ## Requests, events and logging
 
 - **Notifications without a Handle.** An action fires three events (`start_processing`,
@@ -840,14 +850,18 @@ what the dispatch did.
 - **Constant hashes.** A constant Hash of 16 pairs or more keeps a map beside it, which `CONST[k]`,
   `fetch` and `key?` read (`RT.const_hash`): `Rack::Headers::KNOWN_HEADERS` 0.46 → 0.11 µs,
   `Rack::Mime.mime_type` 5.2 → 0.26 µs.
+- **Constants kept under an atom.** Compiled code reads one by its name's atom (`RT.const_at`), as
+  hashing the name as a string took half the read: 40 → 20 ns for the persistent term. A name made
+  at run time (`const_get(params[:x])`) that is no atom is no constant's, and doesn't become one.
 - **Sentinels first.** `v == :__missing__` dispatches `==` on whatever `v` is; `:__missing__ == v`
   compiles to `:erlang.==`. The shims' `Concurrent::Map#[]` was the busiest dispatch site of
   `/posts`: `/posts/3` 391-402 → 376-388 µs.
 
 **Methods defined at run time** (`define_method`, `class_eval`, Rails' attribute readers) go
 through the method cache: a shared ETS table, versioned, published as one persistent term that a
-lookup reads first, with the version's counters inside it. A lookup the snapshot answers is ~75 ns,
-nearly all of it the snapshot's map, so fewer lookups is what saves more.
+lookup reads first, with the version's counters inside it. Its key is one atom, and each program's
+rows are a map of their own: hashing the module's and the program's names on every lookup was a
+fifth of it (`MethodCache.method` 112-117 → 94 ns, timed alone). `/posts` makes ~115 a request.
 
 - **Kept per process.** A call on an object of a compiled class keeps what it found under the
   class's module and the name's atom, with the cache's version: 196 → 93 ns a call (`class_eval`),
@@ -876,7 +890,8 @@ nearly all of it the snapshot's map, so fewer lookups is what saves more.
 - **`respond_to?`** is kept per class and name in the method cache (1.2 → 0.55 µs in Rails); on a
   core value the call site carries the answers (0.38 → 0.08 µs).
 - **`class_attribute` readers** read each class's box from its persistent term (`RT.class_attr`):
-  `Post.instantiate` 9.8 → 7.8 µs. A class-level memo (`@h[k] ||= v` in a class method) is stored
+  `Post.instantiate` 9.8 → 7.8 µs. The walk up to the class that has one reads the class table, not
+  the builtin `superclass` (two classes up: 282 → 204-209 ns). A class-level memo (`@h[k] ||= v` in a class method) is stored
   once per key, not rebuilt on each request.
 - **Instance variable types** ([how](compiler.md#instance-variable-types)): a call on an ivar of a
   known type compiles to a direct call; a patch's RBS comments count (`Response#__headers=`).
@@ -1037,11 +1052,15 @@ In that order:
 - **Rails code that repeats the same work every request.** Done: the lookup context's default
   details, template searches, layouts and view paths (Views and tags); `listening?`, the
   instrumenter, the connection pool and the path parameters (Requests, events and logging).
-- **Specializing after boot.** Boot state read as constants: methods defined at run time called
-  directly, `class_attribute` and config values, `respond_to?`, callback chains, with a fallback
-  when something changes after boot. The reads of boot state (persistent terms, `CoreChanged`,
-  `MethodCache`, `const_get`) all answer the same after warm-up; folding them would save about
-  30-40 µs (7-8% of `/posts`).
+- **Specializing after boot.** Boot state read as constants. Done as cheaper reads, which need no
+  fallback when something changes after boot: the method cache's snapshot, constants and
+  `class_attribute` (`/posts` 390-399 → 381-389 µs, `/posts/3` 335-342 → 330-349: four alternated
+  rounds, load average 4-7). An earlier estimate here, 30-40 µs, was too high: `/posts` makes 80
+  reads of class variables (~50 ns), 63 of constants, 43 of `class_attribute` boxes and 116 of the
+  method cache, and `CoreChanged` (305) costs next to nothing. A generated function answering a
+  constant takes ~10 ns, so folding what's left would save at most ~10 µs, for code made
+  again whenever one changes. Left: the calls around those reads (a run-time method called
+  directly, callback chains).
 - **Fixed object layouts.** Once a class's ivars are known, ivars become tuple slots, as YJIT's
   shapes do, but decided when compiling.
 - **Types from the booted app.** Values seen at boot feed type inference, so fewer calls go

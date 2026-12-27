@@ -2485,6 +2485,14 @@ defmodule RuBEAM.Compiler do
       x ->
         x
     end)
+    |> Macro.prewalk(fn
+      # (last: what comes before knows a constant's read by its name)
+      {{:., m1, [{:__aliases__, _, [:RT]} = rt, :const_get]}, m2, [mq, nq]} when is_binary(nq) ->
+        {{:., m1, [rt, :const_at]}, m2, [mq, String.to_atom(nq)]}
+
+      x ->
+        x
+    end)
   end
 
   # {t, value, key} for `(t = value; rb_self = RuBEAM.Holder.put(rb_self, key, t); t)`
@@ -4719,7 +4727,7 @@ defmodule RuBEAM.Compiler do
       case ps["keyword_rest"] do
         nil -> []
         %{"type" => "forwarding_parameter_node"} -> [{:rest, "*"}, {:keyrest, "**"}, {:block, "&"}]
-        %{"type" => "no_keywords_parameter_node"} -> [{:nokey, nil}]
+        %{"name" => "__nokey"} -> [{:nokey, nil}]
         # (RuBEAM.Ruby2Keywords: as Ruby answers for one)
         %{"name" => "__r2k"} -> [{:keyrest, "**"}]
         k -> [{:keyrest, k["name"] |> fwd("**")}]

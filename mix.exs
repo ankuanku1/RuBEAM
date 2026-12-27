@@ -49,7 +49,9 @@ defmodule RuBEAM.MixProject do
         :ok
 
       {:ok, _} ->
-        Mix.raise("deps/exqlite has an earlier patches/exqlite.patch: run `mix deps.clean exqlite` and `mix deps.get`")
+        # (not for the two commands it asks for: they read this file first too)
+        if not String.starts_with?(List.first(System.argv(), ""), "deps."),
+          do: Mix.raise("deps/exqlite has an earlier patches/exqlite.patch: run `mix deps.clean exqlite` and `mix deps.get`")
 
       {:error, _} ->
         case System.cmd("patch", ["-p1", "-N", "-i", patch], cd: dep, stderr_to_stdout: true) do

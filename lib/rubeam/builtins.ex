@@ -1788,8 +1788,7 @@ defmodule RuBEAM.Builtins do
 
   defp klass(c, :const_set, _, [name, v], _, env) do
     full = if(c == "Object", do: const_str(name), else: c <> "::" <> const_str(name))
-    :persistent_term.put({env.program.main, full}, RuBEAM.Native.SharedMap.share(v))
-    RuBEAM.Native.Notify.bump()
+    RuBEAM.Runtime.put_const(env.program.main, full, v)
     v
   end
   defp klass(c, :"===", _, [x], _, env), do: Values.is_a?(x, c, env.program)
@@ -3687,7 +3686,7 @@ defmodule RuBEAM.Builtins do
       Enum.map(ps.opt, &name.("opt", elem(&1, 0))) ++
       if(ps.rest, do: [name.("rest", ps.rest)], else: []) ++
       Enum.map(ps.kw, fn {k, v} -> name.(if(v == :required, do: "keyreq", else: "key"), k) end) ++
-      if(ps.kwrest, do: [name.("keyrest", ps.kwrest)], else: []) ++
+      if(ps.kwrest, do: [if(ps.kwrest == "__nokey", do: [{:sym, "nokey"}], else: name.("keyrest", ps.kwrest))], else: []) ++
       if(ps.block, do: [name.("block", ps.block)], else: [])
   end
   # a compiled block answers its parameter list when asked (Compiler.c_block2);
