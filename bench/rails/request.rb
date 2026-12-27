@@ -20,6 +20,14 @@ def one(path)
   end.join
 end
 
+# (one, by a name for the profiler, in the thread's own block: what ran before is warming up)
+def timed(path)
+  Thread.new do
+    req(path)
+    ActiveRecord::Base.connection_handler.clear_active_connections!
+  end.join
+end
+
 def run(path, n)
   i = 0
   while i < n
@@ -33,7 +41,7 @@ n = (ENV["N"] || "300").to_i
 run(path, (ENV["W"] || "50").to_i)
 rounds = (ENV["ROUNDS"] || "5").to_i.times.map do
   t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  run(path, n)
+  n.times { timed(path) }
   ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - t) * 1_000_000 / n).round
 end
 STDERR.puts "#{path}: best #{rounds.min} us, all #{rounds.inspect}" unless rounds.empty?

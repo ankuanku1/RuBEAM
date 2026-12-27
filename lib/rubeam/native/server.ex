@@ -226,7 +226,12 @@ defmodule RuBEAM.Native.Server do
   # own: 256 at once peaked at 413-425 MB, and at 312-323 from 50,000, for as many
   # requests/s (docs/performance.md). From 2,000 it collects more as it goes.
   # RUBEAM_REQUEST_HEAP chooses, for an app short of memory.
-  @request_heap 50_000
+  #
+  # The VM rounds the size up to one of its own: 46,422 words (371 KB), and
+  # 75,113 (601 KB) for anything more. A block over 512 KB is given memory of its
+  # own by the system and gives it back when freed, for every request: from
+  # 50,000 words a page took 6-10% more CPU.
+  @request_heap 46_000
 
   # A request that outgrows its heap collects and copies what it holds, once
   # or several times; one that fits never collects. What a request used is
