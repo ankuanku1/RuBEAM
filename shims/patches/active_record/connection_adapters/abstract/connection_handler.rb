@@ -56,14 +56,14 @@ module ActiveRecord
         pool_config = resolve_pool_config(config, owner_name, role, shard)
         db_config = pool_config.db_config
         key = reg_key(pool_config.connection_descriptor.name, role, shard)
-        existing = __native__(:Pool, :reg_get, key)
+        existing = __native__(:Pool, :pool_get, key)
 
         # same database as before: keep the pool
         return existing if !clobber && existing && existing.db_config == db_config
 
         existing.disconnect! if existing
         pool = ConnectionPool.new(pool_config, @id)
-        __native__(:Pool, :reg_put, key, pool)
+        __native__(:Pool, :pool_put, key, pool)
 
         payload = {
           connection_name: pool_config.connection_descriptor.name,
@@ -109,7 +109,7 @@ module ActiveRecord
       end
 
       def remove_connection_pool(connection_name, role: ActiveRecord::Base.current_role, shard: ActiveRecord::Base.current_shard)
-        pool = __native__(:Pool, :reg_delete, reg_key(connection_name, role, shard))
+        pool = __native__(:Pool, :pool_delete, reg_key(connection_name, role, shard))
         if pool
           pool.disconnect!
           pool.db_config
@@ -117,7 +117,7 @@ module ActiveRecord
       end
 
       def retrieve_connection_pool(connection_name, role: ActiveRecord::Base.current_role, shard: ActiveRecord::Base.current_shard, strict: false)
-        pool = __native__(:Pool, :reg_get, reg_key(connection_name, role, shard))
+        pool = __native__(:Pool, :pool_get, reg_key(connection_name, role, shard))
 
         if strict && !pool
           selector = [
