@@ -26,7 +26,10 @@ defmodule RuBEAM.MethodCache do
   @max 100_000
   # misses kept for names that are no atom (keep?)
   @max_odd 5_000
-  @snap {__MODULE__, :snapshot}
+  # {counters, version, %{program => %{key => found}}}. (An atom as its key, and
+  # a program's rows by the bare key: every lookup hashes both, and with the
+  # module and the program in them that was half of its 112 ns)
+  @snap :rubeam_method_snapshot
   @every 500
 
   @doc "moves on when a method is defined, removed or included at run time"
@@ -35,19 +38,17 @@ defmodule RuBEAM.MethodCache do
   def changed, do: :counters.add(elem(state(), 1), 1, 1)
 
   @doc "the method `find` finds, for this program, kind of receiver, class and name"
-  def method(program, key, name, find) do
-    k = {program.main, key}
-
+  def method(%{main: main} = program, key, name, find) do
     # (the published snapshot first: it's read without copying, and in a
     # request's new process the process's own copy nearly always misses, a
     # second hash of the key for nothing. It holds the counters too, so a hit
     # reads one persistent term, not two)
     case :persistent_term.get(@snap, nil) do
-      {c, v, %{^k => found}} ->
-        if :counters.get(c, 1) == v, do: resolve(found, program, name, find), else: unpublished(k, program, name, find)
+      {c, v, %{^main => %{^key => found}}} ->
+        if :counters.get(c, 1) == v, do: resolve(found, program, name, find), else: unpublished({main, key}, program, name, find)
 
       _ ->
-        unpublished(k, program, name, find)
+        unpublished({main, key}, program, name, find)
     end
   end
 
@@ -114,15 +115,14 @@ defmodule RuBEAM.MethodCache do
   end
 
   @doc "any small value that follows from the class table alone"
-  def static(program, key, fun) do
-    k = {program.main, key}
-
+  def static(%{main: main}, key, fun) do
     # (published with the rest, whatever the version: read without copying)
     case :persistent_term.get(@snap, nil) do
-      {_, _, %{^k => found}} ->
+      {_, _, %{^main => %{^key => found}}} ->
         found
 
       _ ->
+        k = {main, key}
         {t, _} = state()
 
         case :ets.lookup(t, k) do
@@ -155,7 +155,7 @@ defmodule RuBEAM.MethodCache do
           v = :counters.get(c, 1)
           # (and static's rows, at version 0, which no definition makes wrong)
           rows = :ets.select(t, [{{:"$1", v, :"$2"}, [], [{{:"$1", :"$2"}}]}, {{:"$1", 0, :"$2"}, [], [{{:"$1", :"$2"}}]}])
-          :persistent_term.put(@snap, {c, v, Map.new(rows)})
+          :persistent_term.put(@snap, {c, v, Enum.group_by(rows, fn {{main, _}, _} -> main end, fn {{_, key}, found} -> {key, found} end) |> Map.new(fn {main, l} -> {main, Map.new(l)} end)})
         end
 
         publisher(t, c)

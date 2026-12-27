@@ -1788,8 +1788,7 @@ defmodule RuBEAM.Builtins do
 
   defp klass(c, :const_set, _, [name, v], _, env) do
     full = if(c == "Object", do: const_str(name), else: c <> "::" <> const_str(name))
-    :persistent_term.put({env.program.main, full}, RuBEAM.Native.SharedMap.share(v))
-    RuBEAM.Native.Notify.bump()
+    RuBEAM.Runtime.put_const(env.program.main, full, v)
     v
   end
   defp klass(c, :"===", _, [x], _, env), do: Values.is_a?(x, c, env.program)
