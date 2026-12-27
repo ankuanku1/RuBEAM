@@ -1100,3 +1100,15 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
   statically, vec locals are passed to accepting parameters without conversion. A loop calling
   `step(a, i)` → `get(a, i) = a[i]` over 20k elements went 3.7 s → 0.9 ms (YJIT: 2.8 ms). Calls
   on other receivers (`obj.m(a)`) still convert, since they may reach builtins.
+
+### What a request made again (December 2026)
+
+What the first request works out and keeps (`@x ||= …` on the application, or on an object it holds) was its own
+process's here, and gone with it. `RuBEAM.Holder.set_here` lists what a request set on objects published to every
+process; in Campfire it found the application's `env_config` and the import map. Now shared: the settings each
+request's env starts with, `Importmap::Map` (the page's ETag needs it: 208 asset paths and 12 directory searches a
+request) and the message verifiers. `ENV["X"]` and `ENV.fetch("X", …)` ask for one variable (55 -> 0.25 µs) and don't
+make a hash of all of them.
+
+A page Campfire has in its cache: 20.7 -> 3.4 ms in one process (CRuby 0.8), 20.5 -> 5.4 ms through HTTP (CRuby on
+Puma 0.9), load average 7-14.

@@ -45,6 +45,7 @@ views_basic 130
 views_runtime 129
 railtie_paths 129
 gem_views 125
+railtie_signed_ids 123
 controller_config 120
 mailer_basics 110
 views_content_for 103

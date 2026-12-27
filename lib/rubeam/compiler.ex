@@ -4081,6 +4081,33 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # `ENV["HOME"]`, `ENV.fetch("PORT", 80)`: one variable is asked for by its name,
+  # as making ENV's hash reads all of them (130 us). ENV's own method answers when it
+  # isn't set and there's a block, or a KeyError to raise.
+  defp node("call_node", %{"name" => m, "receiver" => %{"type" => "constant_read_node", "name" => "ENV"},
+              "arguments" => %{"arguments" => [%{"type" => "string_node"} = k | rest]}} = n, ctx)
+       when m in ["[]", "fetch", "key?", "has_key?", "include?"] and not is_map_key(n, "__env_unset") do
+    plain? = rest == [] or match?([%{"type" => t}] when t in ~w(string_node integer_node nil_node true_node false_node symbol_node), rest)
+
+    if plain? and not MapSet.member?(ctx.consts, "ENV") and not binds_outside?(n["block"]) do
+      {kq, _} = c(k, ctx)
+      {unset, _} =
+        case {m, rest} do
+          {"[]", []} -> {nil, ctx}
+          {"fetch", [default]} when :erlang.map_get("block", n) == nil -> c(default, ctx)
+          {"fetch", _} -> c(Map.put(n, "__env_unset", true), ctx)
+          {_, []} -> {false, ctx}
+          _ -> c(Map.put(n, "__env_unset", true), ctx)
+        end
+
+      x = tmp()
+      set = if m in ["[]", "fetch"], do: x, else: true
+      {quote(do: (case System.get_env(unquote(kq)) do nil -> unquote(unset); unquote(x) -> (_ = unquote(x); unquote(set)) end)), ctx}
+    else
+      c(Map.put(n, "__env_unset", true), ctx)
+    end
+  end
+
   # `I18n.load_path << x` / `cfg.items << x`: get, mutate, set back through the
   # `attr=` setter (Swift's computed-property write-back), when there is one
   defp node("call_node", %{"name" => m, "receiver" => %{"type" => "call_node", "name" => attr} = r} = n, ctx)
@@ -5525,6 +5552,15 @@ defmodule RuBEAM.Compiler do
       end
     end
   end
+
+  # does a block set anything (a variable of the method around it, perhaps)
+  defp binds_outside?(nil), do: false
+  defp binds_outside?(%{"type" => t}) when t in ["local_variable_write_node", "multi_write_node", "block_argument_node", "instance_variable_write_node"], do: true
+  defp binds_outside?(%{"type" => "local_variable_" <> k}) when k != "read_node", do: true
+  defp binds_outside?(%{"type" => "instance_variable_" <> k}) when k != "read_node", do: true
+  defp binds_outside?(%{} = n), do: Enum.any?(Map.values(n), &binds_outside?/1)
+  defp binds_outside?(l) when is_list(l), do: Enum.any?(l, &binds_outside?/1)
+  defp binds_outside?(_), do: false
 
   defp calls?(%{"type" => t}) when t in ~w(call_node super_node forwarding_super_node yield_node), do: true
   defp calls?(%{"type" => t}) when t in ~w(def_node lambda_node), do: false
