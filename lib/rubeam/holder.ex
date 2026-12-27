@@ -58,9 +58,12 @@ defmodule RuBEAM.Holder do
   def share_out(v) do
     RuBEAM.Native.SharedMap.share(v)
 
-    for {id, _} <- collect(v, %{}), st = PD.get({:rubeam_holder, id}), st != nil do
-      :persistent_term.put({:rubeam_holder, id}, st)
-      PD.delete({:rubeam_holder, id})
+    # (values nearly always: only a quick walk to see that)
+    if inner(v, []) != [] do
+      for {id, _} <- collect(v, %{}), st = PD.get({:rubeam_holder, id}), st != nil do
+        :persistent_term.put({:rubeam_holder, id}, st)
+        PD.delete({:rubeam_holder, id})
+      end
     end
 
     v

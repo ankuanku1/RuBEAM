@@ -27,6 +27,12 @@ defmodule RuBEAM.Desugar do
   # what may have `x.y = v` as its value (see setter_value)
   @holds_setter ~w(call_node or_node and_node parentheses_node if_node unless_node)
 
+  # `(lookup_context).formats = v` (what `delegate :formats=` is written as): the
+  # receiver without its parentheses, so that the change goes back to it
+  def run(%{"type" => "call_node", "receiver" => %{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => rt} = r]}}} = n)
+      when rt in ["call_node", "local_variable_read_node", "instance_variable_read_node", "self_node", "constant_read_node", "constant_path_node"],
+      do: run(%{n | "receiver" => r})
+
   # `__method__` and `__callee__`: the method's name (an alias's copy gets its
   # own `__callee__`, see Namespaces.aliases)
   # (nobody reads what a hook returns, and Lower reads a hook's statements as

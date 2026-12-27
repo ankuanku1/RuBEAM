@@ -207,3 +207,8 @@ Its instance variables are rows of an ETS table (`RuBEAM.Holder`). Each is a val
 process that asks, except strings longer than 64 bytes, which are shared, so a cache of pages is cheap to read and one
 of many small entries costs by its size. Without the lock, two threads that both do `@count += 1` can lose one, also as
 in Ruby.
+
+A page cache with 100 pages takes 28 µs to read one and 0.2 ms to add one; with 1,000 entries, 0.4 and 3 ms (load
+average 6). For many entries, `include RuBEAM::Shared` in the class (its objects are shared wherever they're kept) and
+use a `RuBEAM::SharedHash`, which has a row for each key: `ActiveSupport::Cache::MemoryStore` does (a patch), and reads
+in 16 µs and writes in 24 whatever its size.

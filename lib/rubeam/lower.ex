@@ -1905,7 +1905,9 @@ defmodule RuBEAM.Lower do
 
           cond do
             String.ends_with?(m, "=") and m not in ["==", "!=", "<=", ">=", "==="] ->
-              "def #{name}(v)\n  (#{recv}).#{String.trim_trailing(m, "=")} = v\nend"
+              # (no parentheses around a plain one: the change goes back to it)
+              to = if Regex.match?(~r/\A[@\w.]+\z/, recv), do: recv, else: "(#{recv})"
+              "def #{name}(v)\n  #{to}.#{String.trim_trailing(m, "=")} = v\nend"
 
             allow_nil ->
               "def #{name}(...)\n  __t = #{recv}\n  __t.nil? ? nil : #{send_src("__t", m)}\nend"
