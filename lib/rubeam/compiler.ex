@@ -2485,6 +2485,14 @@ defmodule RuBEAM.Compiler do
       x ->
         x
     end)
+    |> Macro.prewalk(fn
+      # (last: what comes before knows a constant's read by its name)
+      {{:., m1, [{:__aliases__, _, [:RT]} = rt, :const_get]}, m2, [mq, nq]} when is_binary(nq) ->
+        {{:., m1, [rt, :const_at]}, m2, [mq, String.to_atom(nq)]}
+
+      x ->
+        x
+    end)
   end
 
   # {t, value, key} for `(t = value; rb_self = RuBEAM.Holder.put(rb_self, key, t); t)`

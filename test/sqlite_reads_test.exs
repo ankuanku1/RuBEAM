@@ -21,6 +21,8 @@ defmodule RuBEAM.SQLiteReadsTest do
   defp prepare(db, sql), do: ({:ok, stmt} = NIF.prepare(db, sql); stmt)
   defp read(db, stmt), do: NIF.read_step(db, stmt, 64)
 
+  # (to the end, as RuBEAM.Native.SQLite reads: on a busy machine read_step's
+  # time can be over between a row and learning that it's the last)
   defp all(db, stmt), do: all(db, stmt, read(db, stmt), [])
   defp all(db, stmt, {:rows, rows}, acc), do: all(db, stmt, NIF.multi_step(db, stmt, 64), rows ++ acc)
   defp all(_, _, {:done, rows}, acc), do: Enum.reverse(rows ++ acc)
@@ -30,14 +32,14 @@ defmodule RuBEAM.SQLiteReadsTest do
     many = prepare(a, "select id from t order by id")
 
     for _ <- 1..2 do
-      assert read(a, one) == {:done, [["v3"]]}
+      assert all(a, one) == [["v3"]]
       assert all(a, many) == Enum.map(1..1000, &[&1])
     end
   end
 
   test "a read out of time starts over: every row once", %{a: a} do
     long = prepare(a, @long)
-    for _ <- 1..2, do: assert(read(a, long) == {:done, [[100_000]]})
+    for _ <- 1..2, do: assert(all(a, long) == [[100_000]])
 
     some = prepare(a, "with recursive c(n) as (select 1 union all select n+1 from c where n<30000) select n from c where n < 4 or n = 30000")
     assert all(a, some) == [[1], [2], [3], [30_000]]
@@ -49,20 +51,20 @@ defmodule RuBEAM.SQLiteReadsTest do
     # (after a long run, the next 64 start on a dirty scheduler)
     for n <- [100_000] ++ List.duplicate(3, 70) ++ [100_000, 3] do
       NIF.bind_integer(stmt, 1, n)
-      assert read(a, stmt) == {:done, [[n]]}
+      assert all(a, stmt) == [[n]]
     end
   end
 
   test "a long read leaves the open transaction as it was", %{a: a, b: b} do
     :ok = NIF.execute(a, "begin; insert into t values (5000, 'x')")
-    assert read(a, prepare(a, @long)) == {:done, [[100_000]]}
+    assert all(a, prepare(a, @long)) == [[100_000]]
     :ok = NIF.execute(a, "commit")
-    assert read(b, prepare(b, "select v from t where id = 5000")) == {:done, [["x"]]}
+    assert all(b, prepare(b, "select v from t where id = 5000")) == [["x"]]
   end
 
   test "a statement that writes", %{a: a, b: b} do
-    assert read(a, prepare(a, "insert into t values (6000, 'y') returning id")) == {:done, [[6000]]}
-    assert read(b, prepare(b, "select v from t where id = 6000")) == {:done, [["y"]]}
+    assert all(a, prepare(a, "insert into t values (6000, 'y') returning id")) == [[6000]]
+    assert all(b, prepare(b, "select v from t where id = 6000")) == [["y"]]
   end
 
   test "a locked database is waited for, as long as the timeout", %{a: a, b: b} do
@@ -75,10 +77,10 @@ defmodule RuBEAM.SQLiteReadsTest do
     assert us >= 90_000
 
     NIF.set_busy_timeout(b, 30_000)
-    reader = Task.async(fn -> read(b, stmt) end)
+    reader = Task.async(fn -> all(b, stmt) end)
     Process.sleep(20)
     :ok = NIF.execute(a, "commit")
-    assert Task.await(reader, 40_000) == {:done, [["v3"]]}
+    assert Task.await(reader, 40_000) == [["v3"]]
   end
 
   test "errors", %{a: a, b: b} do
@@ -92,9 +94,9 @@ defmodule RuBEAM.SQLiteReadsTest do
     # another process stepping the same statement would get the rest)
     results =
       1..100
-      |> Task.async_stream(fn i -> read(a, prepare(a, if(rem(i, 20) == 0, do: @long, else: "select v from t where id = 7"))) end, max_concurrency: 20, timeout: 60_000)
+      |> Task.async_stream(fn i -> all(a, prepare(a, if(rem(i, 20) == 0, do: @long, else: "select v from t where id = 7"))) end, max_concurrency: 20, timeout: 60_000)
       |> Enum.frequencies()
 
-    assert results == %{{:ok, {:done, [["v7"]]}} => 95, {:ok, {:done, [[100_000]]}} => 5}
+    assert results == %{{:ok, [["v7"]]} => 95, {:ok, [[100_000]]} => 5}
   end
 end

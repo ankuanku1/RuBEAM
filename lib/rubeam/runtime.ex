@@ -1758,12 +1758,20 @@ defmodule RuBEAM.Runtime do
   def class_attr(main, {:class, c} = k, box, owner, env) do
     case :persistent_term.get({:rubeam_civar, main, c, box}, nil) do
       nil when c == owner -> nil
-      nil -> class_attr(main, Builtins.call(k, :superclass, "superclass", [], nil, env), box, owner, env)
+      nil -> class_attr(main, superclass(k, env), box, owner, env)
       b -> b
     end
   end
 
   def class_attr(_main, _k, _box, _owner, _env), do: nil
+
+  # (from the class table: the builtin call, once a level, was most of the walk)
+  defp superclass({:class, c} = k, env) do
+    case env.program.classes do
+      %{^c => %{superclass: s}} -> s && {:class, s}
+      _ -> Builtins.call(k, :superclass, "superclass", [], nil, env)
+    end
+  end
 
   def set_civar(main, {:class, c}, name, v) do
     key = {:rubeam_civar, main, c, name}
@@ -2007,10 +2015,26 @@ defmodule RuBEAM.Runtime do
   end
 
   # --- constants ---------------------------------------------------------
-  def const_set(main, name, v) do
-    key = {main, name}
+  # Kept under the name's atom, which compiled code holds (const_at): hashing
+  # the name as a string, on every read, took half of it. A name that is no
+  # atom (`const_get(params[:x])`) is no constant's, and doesn't become one.
+  defp const_read(main, name) do
+    case RuBEAM.Values.existing_atom(name) do
+      nil -> @undef
+      a -> :persistent_term.get({main, a}, @undef)
+    end
+  end
 
-    if :persistent_term.get(key, @undef) != @undef,
+  @doc "const_get by the name's atom, as the compiler writes it"
+  def const_at(main, a) do
+    case :persistent_term.get({main, a}, @undef) do
+      @undef -> const_get(main, Atom.to_string(a))
+      v -> v
+    end
+  end
+
+  def const_set(main, name, v) do
+    if const_read(main, name) != @undef,
       do: RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
 
     put_const(main, name, v)
@@ -2023,11 +2047,12 @@ defmodule RuBEAM.Runtime do
   @hidx_min 16
   # (only here are constants written, so the index is the constant's: it is
   # dropped first, and a read between the two writes scans the pairs)
-  defp put_const(main, name, v) do
+  @doc "sets a constant, whether or not it has a value"
+  def put_const(main, name, v) do
     v = RuBEAM.Native.SharedMap.share(v)
     ikey = {main, :hidx, name}
     if :persistent_term.get(ikey, nil), do: :persistent_term.erase(ikey)
-    :persistent_term.put({main, name}, v)
+    :persistent_term.put({main, String.to_atom(name)}, v)
     RuBEAM.Native.Notify.bump()
 
     case v do
@@ -2053,7 +2078,7 @@ defmodule RuBEAM.Runtime do
   defp const_hash_index(main, name, r) do
     case :persistent_term.get({main, :hidx, name}, nil) do
       nil -> nil
-      m -> if :persistent_term.get({main, name}, nil) === r, do: m
+      m -> if const_read(main, name) === r, do: m
     end
   end
 
@@ -2095,7 +2120,7 @@ defmodule RuBEAM.Runtime do
   end
 
   def const_get(main, name) do
-    case :persistent_term.get({main, name}, @undef) do
+    case const_read(main, name) do
       @undef ->
         case :persistent_term.get({main, :lazy, name}, nil) do
           nil -> RubyError.raise!("NameError", "uninitialized constant #{name}")
@@ -2109,12 +2134,12 @@ defmodule RuBEAM.Runtime do
 
   @doc "a constant's initializer, run when first read (or at its own statement)"
   def const_lazy(main, name, f) do
-    if :persistent_term.get({main, name}, @undef) == @undef, do: :persistent_term.put({main, :lazy, name}, f)
+    if const_read(main, name) == @undef, do: :persistent_term.put({main, :lazy, name}, f)
     :ok
   end
 
   def const_force(main, name) do
-    case :persistent_term.get({main, name}, @undef) do
+    case const_read(main, name) do
       @undef ->
         case :persistent_term.get({main, :lazy, name}, nil) do
           nil ->
