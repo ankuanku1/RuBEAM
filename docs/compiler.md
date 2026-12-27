@@ -206,6 +206,15 @@ Action Controller app (1,115 modules) after a change to the runtime alone: 15 s,
 scripts, 4 at a time: 227 s, 1,105 s from scratch (load average 33-47, their own). The methods the
 boot compiles (`class_eval` of text) are reused the same way.
 
+**`RUBEAM_QUICK_COMPILE=1`** leaves out the passes of the Erlang compiler that only make code faster, for tests, which
+ask what a program does. `test/rails/views_basic.rb` (1,225 modules) from scratch: 41 s and 206 s of CPU time as programs
+ship, 27 s and 101 s so (load average 5-10). It's an entry of its own in the cache. `test/rails/run.sh` sets it, but not in CI.
+
+What a call can reach depends on the program's classes and the method's name, and was worked out again at every call by
+going through all the classes. It's worked out once a name now, in a table the processes compiling the classes share
+(`once_a_program`). And Elixir asks the class it's compiling for its macros at each call of the class's own functions, for
+which the VM searched the code path: `RuBEAM.Compiler.NoMacros` answers. Together 232 -> 206 s of CPU time.
+
 `RUBEAM_SHIMS=shims` reads the shims and patches from that directory, not from the build, so an edit
 to one needs no `mix escript.build`.
 
