@@ -39,9 +39,14 @@ jobs:
       - run: mix test --warnings-as-errors </dev/null
 
   spec:
-    name: ruby/spec
+    name: ruby/spec (${{ matrix.core }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # (about as many files each)
+        core: [string, array, hash integer]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,7 +62,7 @@ jobs:
         env:
           SPEC: ${{ github.workspace }}/vendor/spec
           JOBS: 2
-        run: ruby test/spec/run.rb
+        run: ruby test/spec/run.rb ${{ matrix.core }}
 
   rails:
     name: Rails scripts (${{ matrix.shard }})
@@ -84,7 +89,7 @@ jobs:
       - if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/rubeam
+          path: ~/.cache/rubeam-rails
           key: rubeam-programs-${{ strategy.job-index }}-${{ github.sha }}
           restore-keys: rubeam-programs-${{ strategy.job-index }}-
       - name: Each script against CRuby's recorded output, compiled and then from the cache
@@ -96,13 +101,15 @@ jobs:
           # (freed memory kept for reuse, which `rubeam` turns off for servers'
           # sake: a compile takes and frees a lot of it)
           ERL_FLAGS: +MMmcs 10
+          # (with every optimisation, as programs ship)
+          RUBEAM_QUICK_COMPILE: 0
         run: |
           zsh test/rails/run.sh
           zsh test/rails/run.sh
       - if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/rubeam
+          path: ~/.cache/rubeam-rails
           key: rubeam-programs-${{ strategy.job-index }}-${{ github.sha }}
 
   cable:

@@ -55,7 +55,7 @@ defmodule RuBEAM.Cache do
 
   @doc "Cache key of a program: its entry (file path or -e source), load path and Gemfile.lock"
   def key(entry, load_path) do
-    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), RuBEAM.Gemfile.env(), System.get_env("RUBEAM_SCHEMA_CACHE")}) <> "-" <> short(build_id())
+    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), RuBEAM.Gemfile.env(), System.get_env("RUBEAM_SCHEMA_CACHE")} |> then(&if(RuBEAM.Compiler.quick?(), do: {&1, :quick}, else: &1))) <> "-" <> short(build_id())
   end
 
   # (md5, built in: crypto's NIF took 9 ms to load, for a program that may need
