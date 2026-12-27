@@ -4727,7 +4727,7 @@ defmodule RuBEAM.Compiler do
       case ps["keyword_rest"] do
         nil -> []
         %{"type" => "forwarding_parameter_node"} -> [{:rest, "*"}, {:keyrest, "**"}, {:block, "&"}]
-        %{"type" => "no_keywords_parameter_node"} -> [{:nokey, nil}]
+        %{"name" => "__nokey"} -> [{:nokey, nil}]
         # (RuBEAM.Ruby2Keywords: as Ruby answers for one)
         %{"name" => "__r2k"} -> [{:keyrest, "**"}]
         k -> [{:keyrest, k["name"] |> fwd("**")}]

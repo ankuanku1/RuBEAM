@@ -34,6 +34,23 @@ module ActionView
           return
         end
 
+        # What compiling leaves in the template is lost with the request: its
+        # template is a copy. The method is every process's, so its name and the
+        # template's strict locals are kept, by all that went into the source.
+        # (Read before compiling: what a change overtakes isn't used. An inline
+        # template's source can be made from anything, so those aren't kept)
+        unless is_a?(Inline)
+          key = [@identifier, @source, @handler, @locals, @virtual_path, view.compiled_method_container.name, Template.frozen_string_literal]
+          at = [__native__(:View, :templates_version), __native__(:Notify, :version)]
+          kept = __native__(:Memo, :get, :compiled_template, key)
+          if kept != :__missing__ && kept[0] == at
+            @method_name, @strict_locals, @strict_local_keys = kept[1], kept[2], kept[3]
+            @compiled_method_container = view.compiled_method_container
+            @compiled = true
+            return
+          end
+        end
+
         # (as Rails)
         @compile_mutex.synchronize do
           return if @compiled
@@ -47,6 +64,7 @@ module ActionView
           @compiled_method_container = mod
           @compiled = true
         end
+        __native__(:Memo, :put, :compiled_template, key, [at, method_name, @strict_locals, @strict_local_keys]) if key
       end
   end
 end

@@ -1,0 +1,49 @@
+-- plain, with other locals each time
+6 1|6 2|&lt;1&gt;
+6 1|6 2|&lt;1&gt;
+-- declared locals
+[&lt;1&gt; red][b blue]
+[&lt;1&gt; red][b blue]
+-- a collection: its counter and iteration are left out of declared locals
+(1 kg)(2 kg)(3 kg)
+(1 kg)(2 kg)(3 kg)
+-- none taken, and one missing
+ActionView::Template::Error: no locals accepted
+ActionView::Template::Error: no locals accepted
+ActionView::Template::Error: missing local: :title
+ActionView::Template::Error: missing local: :title
+-- builder, and a partial with a block
+<notes>
+  <note>a</note>
+  <note>&lt;b&gt;</note>
+</notes>
+<notes>
+  <note>a</note>
+  <note>&lt;b&gt;</note>
+</notes>
+<1>in</>
+<1>in</>
+-- changed files, once the cache is cleared
+{&lt;2&gt; green 3}{b blue 3}
+{&lt;2&gt; green 3}{b blue 3}
+no longer declared: &lt;3&gt;;no longer declared: b;
+no longer declared: &lt;3&gt;;no longer declared: b;
+-- the first text again
+[&lt;4&gt; red][b blue]
+[&lt;4&gt; red][b blue]
+-- another handler for the same file
+ABC
+ABC
+cba
+cba
+-- a setting changed
+<!-- BEGIN kept/wrapped.html.erb
+--><!-- BEGIN kept/_frame.html.erb
+--><1>in</><!-- END kept/_frame.html.erb -->
+<!-- END kept/wrapped.html.erb -->
+<!-- BEGIN kept/wrapped.html.erb
+--><!-- BEGIN kept/_frame.html.erb
+--><1>in</><!-- END kept/_frame.html.erb -->
+<!-- END kept/wrapped.html.erb -->
+<1>in</>
+<1>in</>

@@ -1657,7 +1657,14 @@ defmodule RuBEAM.Parser do
 
       {:op, "**", l, _} ->
         {name, st} = anon_name(skip1(st), "__anon_kwrest")
-        {%{acc | kwrest: node("keyword_rest_parameter_node", l, %{"name" => name})}, st}
+
+        # `**nil`: a hidden **, which must be empty
+        if name == nil do
+          kwrest = node("keyword_rest_parameter_node", l, %{"name" => "__nokey"})
+          {%{acc | kwrest: kwrest, destr: [no_keywords(l) | acc.destr]}, declare(skip1(st), "__nokey")}
+        else
+          {%{acc | kwrest: node("keyword_rest_parameter_node", l, %{"name" => name})}, st}
+        end
 
       {:op, "&", l, _} ->
         {name, st} = opt_name(skip1(st))
@@ -1695,6 +1702,17 @@ defmodule RuBEAM.Parser do
         fail(st, "unexpected #{describe(t)} in parameter list")
     end
   end
+
+  defp no_keywords(l) do
+    %{"statements" => %{"body" => [_, check]}} =
+      parse_string!("__nokey = nil\nraise ArgumentError, 'no keywords accepted' unless __nokey.empty?")
+
+    at_line(check, l)
+  end
+
+  defp at_line(%{} = n, l), do: Map.new(n, fn {k, v} -> {k, if(k == "line", do: l, else: at_line(v, l))} end)
+  defp at_line(ns, l) when is_list(ns), do: Enum.map(ns, &at_line(&1, l))
+  defp at_line(x, _), do: x
 
   # `(a, *b, (c, d))` at the current "(" -> {hidden name, [multi_write], st}
   defp destructure_param(st, l) do
@@ -2070,6 +2088,9 @@ defmodule RuBEAM.Parser do
 
   defp target_names(%{"lefts" => lefts, "rest" => rest}),
     do: for(%{"type" => "local_variable_target_node", "name" => n} <- [rest && rest["expression"] | lefts], do: n)
+
+  # (no_keywords)
+  defp target_names(_), do: []
 
   defp rename(n, names) when map_size(names) == 0, do: n
   defp rename(l, names) when is_list(l), do: Enum.map(l, &rename(&1, names))
