@@ -1116,7 +1116,8 @@ defmodule RuBEAM.Interpreter do
 
   @doc "`*v`: an object with a to_a gives what that returns (a Set, a Struct, a Relation)"
   def splat(%RuBEAM.Obj{} = v, env) do
-    if user_method(v, "to_a", env.program, true) != nil,
+    # (its own, or Enumerable's)
+    if user_method(v, "to_a", env.program, true) != nil or (not is_map_key(v.ivars, :__value__) and Values.is_a?(v, "Enumerable", env.program)),
       do: v |> call("to_a", [], nil, nil, env) |> Values.to_list(),
       else: Values.to_list(v)
   end

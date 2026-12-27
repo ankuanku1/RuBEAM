@@ -57,6 +57,8 @@ p page.css("li").map { |li| [li.at_css("a").text, li.at_css(".price").text.to_f]
 p page.at_css("#main h1").text
 p page.css("ul.items > li:first-child a").text
 p page.css("li:not(.sale) a").text
+p page.css("li:has(.price + a), ul:has(> li.sale)").map(&:name), page.css("li:has(ul li)").size, page.css("ul:has(> a)").size, page.css("li:has(a, b)").size
+p page.css("li[@class='item']").size, page.css("a[@href]").size
 p page.at_css("p").text.strip
 p page.xpath("//li[contains(@class, 'sale')]/a/text()").map(&:text)
 p page.css("a").map(&:text).sort

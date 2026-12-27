@@ -1,0 +1,8 @@
+[:create, "POST", "text/html", ActionController::UnknownFormat, "PostsController#create is missing a template for this request format and variant.\n\nrequest"]
+[:create, "POST", "text/javascript, text/html", 200, "text/javascript; charset=utf-8", "made\n"]
+[:create, "POST", "text/javascript", 200, "text/javascript; charset=utf-8", "made\n"]
+[:create, "GET", "text/html", ActionController::UnknownFormat, "PostsController#create is missing a template for this request format and variant.\n\nrequest"]
+[:show, "GET", "text/html", 200, "text/html; charset=utf-8", "shown 1\n"]
+[:show, "GET", "application/json", ActionController::UnknownFormat, "PostsController#show is missing a template for this request format and variant.\n\nrequest.f"]
+[:none, "POST", "text/html", 204, nil, ""]
+[:none, "GET", "text/html", ActionController::MissingExactTemplate, "PostsController#none is missing a template for request formats: text/html"]

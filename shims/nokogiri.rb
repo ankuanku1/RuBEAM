@@ -14,10 +14,10 @@ module Nokogiri
   def self.XML(src, url = nil, encoding = nil, options = nil, &blk) = XML::Document.parse(src, url, encoding, options, &blk)
   def self.HTML(src, url = nil, encoding = nil, options = nil) = HTML4::Document.parse(src, url, encoding)
   def self.HTML4(src, url = nil, encoding = nil, options = nil) = HTML4::Document.parse(src, url, encoding)
-  def self.HTML5(src, url = nil, encoding = nil, options = nil) = HTML4::Document.parse(src, url, encoding)
+  def self.HTML5(src, url = nil, encoding = nil, **options) = HTML5::Document.parse(src, url, encoding, **options)
 
-  # No HTML5 (gumbo) parser: HTML5 entry points use the HTML4 parser.
-  def self.uses_gumbo? = false
+  # (it's lexbor, as strict about the standard as gumbo: lib/rubeam/native/html5.ex)
+  def self.uses_gumbo? = true
   def self.jruby? = false
   def self.uses_libxml? = false
 
@@ -127,7 +127,11 @@ module Nokogiri
         when :cdata then CDATA.new(handle, id)
         when :dtd then DTD.new(handle, id)
         when :fragment
-          __native__(:XML, :html?, handle) ? Nokogiri::HTML4::DocumentFragment.new(handle, id) : DocumentFragment.new(handle, id)
+          if __native__(:XML, :html5?, handle)
+            Nokogiri::HTML5::DocumentFragment.new(handle, id)
+          else
+            __native__(:XML, :html?, handle) ? Nokogiri::HTML4::DocumentFragment.new(handle, id) : DocumentFragment.new(handle, id)
+          end
         else
           cls = __native__(:XML, :meta, handle, "class")
           if cls
@@ -180,7 +184,8 @@ module Nokogiri
       def attribute_nodes = attribute_pairs.map { |k, _| Attr.new(@handle, @id, k) }
       def keys = attribute_nodes.map(&:name)
       def values = attribute_pairs.values
-      def each(&blk) = attribute_pairs.each(&blk)
+      def each(&blk) = html5? ? attribute_nodes.each { |a| blk.call([a.name, a.value]) } : attribute_pairs.each(&blk)
+      def to_h = attribute_nodes.map { |a| [a.name, a.value] }.to_h
 
       def children = wrap_all(__native__(:XML, :children, @handle, @id))
       def element_children = wrap_all(__native__(:XML, :element_children, @handle, @id))
@@ -225,6 +230,7 @@ module Nokogiri
       def document? = false
       def fragment? = false
       def html? = false
+      def xml? = false
       def blank? = text.strip.empty?
 
       # --- editing (the document is shared: every node sees these) ---
@@ -258,7 +264,7 @@ module Nokogiri
       end
 
       def inner_html=(markup)
-        __native__(:XML, :set_children, @handle, @id, __native__(:XML, :parse_fragment, @handle, markup.to_s))
+        __native__(:XML, :set_children, @handle, @id, __native__(:XML, :parse_fragment, @handle, markup.to_s, @id))
       end
 
       def children=(x)
@@ -294,6 +300,14 @@ module Nokogiri
       end
 
       def replace(x)
+        # (a text put beside this one would become one with it, and stay)
+        if text? && parent
+          mark = Comment.new(document, "")
+          add_previous_sibling(mark)
+          unlink
+          return mark.replace(x)
+        end
+
         r = add_previous_sibling(x)
         unlink
         r
@@ -336,7 +350,7 @@ module Nokogiri
       def dup(level = 1) = self.class.new(__native__(:XML, :copy_document, @handle), 0).class.new(@handle, __native__(:XML, :import, @handle, @handle, @id, level != 0))
       def clone(level = 1) = dup(level)
 
-      def fragment(tags) = document.fragment(tags)
+      def fragment(tags) = html5? ? Nokogiri::HTML5::DocumentFragment.new(document, tags, self) : document.fragment(tags)
 
       def parse(markup) = parse_markup(markup)
 
@@ -372,10 +386,12 @@ module Nokogiri
         self
       end
 
-      # String: markup parsed in this document; Node / NodeSet: as they are
-      def node_ids(x)
+      def html5? = __native__(:XML, :html5?, @handle)
+
+      # String: markup parsed in this document, as inside `context`; Node / NodeSet: as they are
+      def node_ids(x, context = @id)
         if x.is_a?(String)
-          __native__(:XML, :parse_fragment, @handle, x)
+          __native__(:XML, :parse_fragment, @handle, x.to_str, context)
         elsif x.is_a?(NodeSet)
           x.to_a.map { |n| own(n) }
         else
@@ -387,12 +403,13 @@ module Nokogiri
       def own(n) = n.handle == @handle ? n.node_id : __native__(:XML, :import, @handle, n.handle, n.node_id, true)
 
       def insert(x, where, target)
-        ids = __native__(:XML, :insert, @handle, node_ids(x), where, target)
+        inside = where == :after || where == :before ? __native__(:XML, :parent, @handle, target) : target
+        ids = __native__(:XML, :insert, @handle, node_ids(x, inside), where, target)
         nodes = ids.map { |i| Node.wrap(@handle, i) }
         x.is_a?(Node) && !x.is_a?(DocumentFragment) ? nodes.first : NodeSet.new(nodes)
       end
 
-      def parse_markup(markup) = NodeSet.new(__native__(:XML, :parse_fragment, @handle, markup).map { |i| Node.wrap(@handle, i) })
+      def parse_markup(markup) = NodeSet.new(__native__(:XML, :parse_fragment, @handle, markup, @id).map { |i| Node.wrap(@handle, i) })
 
       public
 
@@ -425,17 +442,22 @@ module Nokogiri
 
       def matches?(selector) = __native__(:XML, :matches, @handle, @id, selector)
 
-      def to_s = to_xml
-      def to_xml = __native__(:XML, :to_xml, @handle, @id)
+      def to_s = html5? ? to_html : to_xml
+
+      def to_xml
+        raise NotImplementedError, "to_xml of an HTML5 node isn't supported by RuBEAM's nokogiri: use to_html" if html5?
+        __native__(:XML, :to_xml, @handle, @id)
+      end
+
       # an HTML document's nodes are written as HTML, unformatted, whatever's asked
       def to_html(options = {})
         with = options[:save_with]
         if with && with & SaveOptions::AS_HTML == 0
           raise NotImplementedError, "to_html(save_with: #{with}): only SaveOptions with AS_HTML are supported by RuBEAM's nokogiri"
         end
-        to_xml
+        __native__(:XML, :to_xml, @handle, @id)
       end
-      def outer_html = to_xml
+      def outer_html = to_html
       def inner_html = __native__(:XML, :inner_xml, @handle, @id)
 
       def inspect = "#<#{self.class} #{name}>"
@@ -553,10 +575,19 @@ module Nokogiri
         @name = name
       end
 
-      def name = @name.include?(":") ? @name.split(":", 2).last : @name
+      def name
+        return __native__(:XML, :html5_attr, @handle, @id, @name)[2] if html5?
+        @name.include?(":") ? @name.split(":", 2).last : @name
+      end
+
       def node_name = name
 
       def namespace
+        if html5?
+          prefix, href = __native__(:XML, :html5_attr, @handle, @id, @name)
+          return href && Namespace.new(prefix, href, document)
+        end
+
         prefix = @name.include?(":") ? @name.split(":", 2).first : nil
         return nil if prefix.nil?
         href = parent.namespaces["xmlns:#{prefix}"]
@@ -606,13 +637,14 @@ module Nokogiri
 
       # Document.new wraps (handle, 0); with no handle it's a new empty document
       def initialize(handle = nil, id = 0, errors = [])
-        @handle = handle.nil? || handle.is_a?(String) ? __native__(:XML, :new_document, html_document?) : handle
+        @handle = handle.nil? || handle.is_a?(String) ? __native__(:XML, :new_document, html_kind) : handle
         @id = 0
         @errors = errors
         __native__(:XML, :set_meta, @handle, "class", self.class.name)
       end
 
       def html_document? = false
+      def html_kind = html_document?
 
       attr_reader :errors
 
@@ -672,6 +704,7 @@ module Nokogiri
       def to_xml = __native__(:XML, :document_xml, @handle)
       def to_s = to_xml
       def document? = true
+      def xml? = true
       def document = self
       def name = "document"
       def inspect = "#<#{self.class} root=#{root.inspect}>"
@@ -775,6 +808,8 @@ module Nokogiri
       def self.parse(src, url = nil, encoding = nil, options = nil) = new(__native__(:XML, :parse_html, Nokogiri.utf8(src, encoding)), 0)
 
       def html_document? = true
+      def html? = true
+      def xml? = false
       def fragment(tags = nil) = Nokogiri::HTML4::DocumentFragment.new(self, tags)
 
       def title
@@ -793,6 +828,63 @@ module Nokogiri
 
     Element = Nokogiri::XML::Element
     NodeSet = Nokogiri::XML::NodeSet
+  end
+
+  module HTML5
+    def self.parse(src, url = nil, encoding = nil, **options) = Document.parse(src, url, encoding, **options)
+    def self.fragment(src, encoding = nil, **options) = DocumentFragment.parse(src, encoding, **options)
+
+    def self.read(src, encoding)
+      src = src.read if src.respond_to?(:read)
+      Nokogiri.utf8(src, encoding).to_str
+    end
+
+    # (max_errors: no errors are listed here)
+    def self.limits(max_tree_depth: 400, max_attributes: 400, max_errors: 0, max_parse_errors: 0, parse_noscript_content_as_text: false)
+      raise NotImplementedError, "parse_noscript_content_as_text: true isn't supported by RuBEAM's nokogiri" if parse_noscript_content_as_text
+      [max_tree_depth, max_attributes].map { |n| n < 0 ? 1_000_000_000 : n }
+    end
+
+    class Document < Nokogiri::HTML4::Document
+      def self.parse(src, url = nil, encoding = nil, **options)
+        depth, attributes = HTML5.limits(**options)
+        doc = new(__native__(:XML, :parse_html5, HTML5.read(src, encoding), depth, attributes), 0)
+        doc.encoding = "UTF-8"
+        doc
+      end
+
+      def html_kind = :html5
+      def fragment(tags = nil) = Nokogiri::HTML5::DocumentFragment.new(self, tags, root)
+    end
+
+    class DocumentFragment < Nokogiri::HTML4::DocumentFragment
+      def self.parse(src, encoding = nil, context: nil, **options)
+        doc = Nokogiri::HTML5::Document.new
+        doc.encoding = "UTF-8"
+        new(doc, HTML5.read(src, encoding), context, **options)
+      end
+
+      # DocumentFragment.new(handle, id) wraps; .new(document, tags = nil, context = nil) creates.
+      # The context: an element's name, or a node, which the markup is read as if inside of
+      def initialize(a, b = nil, context = nil, **options)
+        if b.is_a?(Integer)
+          @handle = a
+          @id = b
+        else
+          @handle = a.handle
+          @id = __native__(:XML, :create, @handle, :fragment, nil)
+          unless b.nil?
+            inside = context.is_a?(Nokogiri::XML::Element) ? context.name : context
+            inside = nil if inside == "html"
+            depth, attributes = HTML5.limits(**options)
+            ids = __native__(:XML, :parse_fragment, @handle, HTML5.read(b, nil), inside, depth, attributes)
+            __native__(:XML, :insert, @handle, ids, :append, @id)
+          end
+        end
+      end
+
+      def errors = []
+    end
   end
 
   # Nokogiri::HTML is Nokogiri::HTML4

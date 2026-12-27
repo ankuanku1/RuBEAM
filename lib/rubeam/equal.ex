@@ -85,6 +85,7 @@ defmodule RuBEAM.Equal do
   end
 
   @doc "is x eql? to one of these"
+  def member?(%Obj{ivars: %{__value__: s}} = x, l) when is_binary(s), do: :lists.member(x, l) or :lists.member(s, l)
   def member?(x, l), do: :lists.member(x, l) or (l != [] and own?(x) and Enum.any?(l, &eql?(x, &1)))
 
   @doc """

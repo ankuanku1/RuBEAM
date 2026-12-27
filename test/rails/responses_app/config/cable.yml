@@ -1,0 +1,10 @@
+default: &default
+  adapter: notes
+
+# (the rest as `default` has it)
+development:
+  <<: *default
+
+test:
+  <<: *default
+  channel_prefix: notes_test

@@ -8,7 +8,15 @@ module Pane
     initializer "pane.helpers", before: :load_config_initializers do
       ActiveSupport.on_load(:action_controller_base) do
         send :include, Pane::Titled
-        helper Pane::Engine.helpers
+      end
+    end
+
+    # (as Action Text has it)
+    initializer "pane.helper" do
+      %i[action_controller_base action_mailer].each do |base|
+        ActiveSupport.on_load(base) do
+          helper Pane::Engine.helpers
+        end
       end
     end
 

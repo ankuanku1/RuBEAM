@@ -7,7 +7,9 @@ defmodule RuBEAM.Native.XML do
     * `nodes`: tuple indexed by node id (0 is the document node); each node is
       `{kind, name, attrs, children, parent, text}`. Ids are in document order
       until nodes are inserted (see `rank/1`).
-    * `html`: whether it came from the HTML parser (affects serialization)
+    * `html`: whether it came from the HTML parser (affects serialization), or
+      `:html5` (a Nokogiri::HTML5 document). An element of one has its
+      namespace ("svg", "math") where a text has its text
     * `ref`: the document's identity. A document is a shared, mutable resource
       as in Nokogiri: edits (`set_attr/4`, `insert/4`, ...) store the new node
       table in the process dictionary under the ref, so every Ruby wrapper of
@@ -26,7 +28,7 @@ defmodule RuBEAM.Native.XML do
     Record.defrecordp(r, Record.extract(r, from_lib: "xmerl/include/xmerl.hrl"))
   end
 
-  alias RuBEAM.Native.{CSS, HTML}
+  alias RuBEAM.Native.{CSS, HTML, HTML5}
 
   # --- parsing ---------------------------------------------------------------
 
@@ -60,6 +62,15 @@ defmodule RuBEAM.Native.XML do
     handle(nodes, true)
   end
 
+  @doc "a Nokogiri::HTML5 document: the DTD first, whatever comments stood before it"
+  def parse_html5(src, depth, attributes) when is_binary(src) do
+    {doctype, trees} = HTML5.parse_document(src, depth, attributes)
+    dtd = if doctype, do: %{1 => {:dtd, doctype, [], [], 0, "DOCTYPE " <> doctype}}, else: %{}
+    {ids, st} = Enum.map_reduce(trees, %{nodes: dtd, next: map_size(dtd) + 1}, &from_tree(&1, 0, &2))
+    nodes = Map.put(st.nodes, 0, {:document, nil, [], Map.keys(dtd) ++ ids, nil, nil})
+    handle(List.to_tuple(for(i <- 0..(st.next - 1), do: nodes[i])), :html5)
+  end
+
   # A document is a shared resource (like Nokogiri's): the handle names it by a
   # ref and carries its node table as parsed. Edits store the new table in the
   # process dictionary under the ref; every wrapper of the document reads it
@@ -76,10 +87,17 @@ defmodule RuBEAM.Native.XML do
     {id, %{st | next: id + 1, nodes: Map.put(st.nodes, id, {:text, "text", [], [], parent, t})}}
   end
 
-  defp from_tree({name, attrs, kids}, parent, st) do
+  defp from_tree({:cdata, t}, parent, st) do
+    id = st.next
+    {id, %{st | next: id + 1, nodes: Map.put(st.nodes, id, {:cdata, "#cdata-section", [], [], parent, t})}}
+  end
+
+  defp from_tree({name, attrs, kids}, parent, st), do: from_tree({name, attrs, kids, nil}, parent, st)
+
+  defp from_tree({name, attrs, kids, ns}, parent, st) do
     id = st.next
     {ids, st} = Enum.map_reduce(kids, %{st | next: id + 1}, &from_tree(&1, id, &2))
-    {id, %{st | nodes: Map.put(st.nodes, id, {:element, name, attrs, ids, parent, nil})}}
+    {id, %{st | nodes: Map.put(st.nodes, id, {:element, name, attrs, ids, parent, ns})}}
   end
 
   defp scan(src) do
@@ -200,7 +218,8 @@ defmodule RuBEAM.Native.XML do
 
   def kind(h, id), do: {:sym, Atom.to_string(elem(node(h, id), 0))}
   def name(h, id), do: elem(node(h, id), 1) || "document"
-  def html?({:xdoc, d}), do: d.html
+  def html?({:xdoc, d}), do: d.html != false
+  def html5?({:xdoc, d}), do: d.html == :html5
 
   def children(h, id), do: elem(node(h, id), 3)
   def element_children(h, id), do: Enum.filter(children(h, id), &(elem(node(h, &1), 0) == :element))
@@ -238,15 +257,18 @@ defmodule RuBEAM.Native.XML do
 
   def attr(h, id, name) do
     case List.keyfind(elem(node(h, id), 2), name, 0) do
-      {_, v} -> v
+      {_, v} -> v || ""
       nil -> nil
     end
   end
 
+  # (nil: an HTML attribute written with no value, `controls`; it reads as "")
+  defp valued(attrs), do: Enum.map(attrs, fn {k, nil} -> {k, ""}; a -> a end)
+
   # namespace declarations aren't attributes in an XML document
   def attrs(h, id) do
     attrs = elem(node(h, id), 2)
-    if html?(h), do: {:hash, attrs}, else: {:hash, Enum.reject(attrs, &xmlns_attr?/1)}
+    if html?(h), do: {:hash, valued(attrs)}, else: {:hash, Enum.reject(attrs, &xmlns_attr?/1)}
   end
 
   def local_name_of(h, id) do
@@ -278,7 +300,7 @@ defmodule RuBEAM.Native.XML do
   # used by CSS matching
   def element_info(h, id) do
     {_, name, attrs, _, _, _} = node(h, id)
-    {name, attrs}
+    {name, valued(attrs)}
   end
 
   # --- editing ---------------------------------------------------------------
@@ -287,6 +309,7 @@ defmodule RuBEAM.Native.XML do
   # (see the moduledoc) and returns something the shim needs (usually an id).
 
   @doc "An empty document (`Nokogiri::XML::Document.new`)"
+  def new_document({:sym, "html5"}), do: new_document(:html5)
   def new_document(html?), do: handle({{:document, nil, [], [], nil, nil}}, html?)
 
   @doc "A copy of the whole document (nodes and metadata) with its own identity"
@@ -474,17 +497,32 @@ defmodule RuBEAM.Native.XML do
     new
   end
 
-  @doc "Parse markup into detached nodes of `h` (fragment parsing) -> ids"
-  def parse_fragment(h, markup) do
+  @doc "Parse markup into detached nodes of `h` (fragment parsing) -> ids. An HTML5 document's is read as inside `context` (a node's id, or an element's name)"
+  def parse_fragment(h, markup, context \\ nil, depth \\ nil, attributes \\ nil)
+
+  def parse_fragment({:xdoc, %{html: :html5}} = h, markup, context, depth, attributes) do
+    {name, ns} =
+      case is_integer(context) && node(h, context) do
+        {:element, n, _, _, _, ns} -> {n, ns}
+        _ -> {if(is_binary(context), do: String.downcase(context), else: "body"), nil}
+      end
+
+    Enum.map(HTML5.parse_fragment(markup, name, ns, depth, attributes), &from_tree_into(h, &1))
+  end
+
+  def parse_fragment(h, markup, _, _, _) do
     mode = if html?(h), do: :html, else: :xml
     Enum.map(HTML.parse_fragment(markup, mode), &from_tree_into(h, &1))
   end
 
   defp from_tree_into(h, {:text, t}), do: add_node(h, {:text, "text", [], [], nil, t})
+  defp from_tree_into(h, {:cdata, t}), do: add_node(h, {:cdata, "#cdata-section", [], [], nil, t})
   defp from_tree_into(h, {:comment, t}), do: add_node(h, {:comment, "comment", [], [], nil, t})
 
-  defp from_tree_into(h, {name, attrs, kids}) do
-    id = add_node(h, {:element, name, attrs, [], nil, nil})
+  defp from_tree_into(h, {name, attrs, kids}), do: from_tree_into(h, {name, attrs, kids, nil})
+
+  defp from_tree_into(h, {name, attrs, kids, ns}) do
+    id = add_node(h, {:element, name, attrs, [], nil, ns})
     ids = Enum.map(kids, &from_tree_into(h, &1))
     update(h, id, fn {k, n, a, _, p, t} -> {k, n, a, ids, p, t} end)
     Enum.each(ids, fn c -> update(h, c, fn {k, n, a, kk, _, t} -> {k, n, a, kk, id, t} end) end)
@@ -535,10 +573,38 @@ defmodule RuBEAM.Native.XML do
         idx
 
       _ ->
-        idx = if html?(h), do: nil, else: build_ns_index(h)
+        idx =
+          cond do
+            html5?(h) -> build_html5_ns_index(h)
+            html?(h) -> nil
+            true -> build_ns_index(h)
+          end
+
         {:xdoc, d} = h
         Process.put({__MODULE__, d.ref}, Map.put(st, :ns, idx))
         idx
+    end
+  end
+
+  @html5_ns %{"svg" => "http://www.w3.org/2000/svg", "math" => "http://www.w3.org/1998/Math/MathML"}
+  @html5_attr_ns %{"xlink" => "http://www.w3.org/1999/xlink", "xml" => "http://www.w3.org/XML/1998/namespace", "xmlns" => "http://www.w3.org/2000/xmlns/"}
+
+  # (nothing's in a namespace without an svg or a math)
+  defp build_html5_ns_index(h) do
+    nodes = nodes(h)
+    idx = for i <- 0..(tuple_size(nodes) - 1)//1, {:element, _, _, _, _, ns} when ns != nil <- [elem(nodes, i)], into: %{}, do: {i, @html5_ns[ns]}
+    if idx == %{}, do: nil, else: idx
+  end
+
+  @adjusted ~w(xlink:actuate xlink:arcrole xlink:href xlink:role xlink:show xlink:title xlink:type xml:lang xml:space xmlns xmlns:xlink)
+
+  @doc "[prefix or nil, href or nil, local name] of an HTML5 element's attribute: only an svg's and a math's have prefixes"
+  def html5_attr(h, id, name) do
+    with {:element, _, _, _, _, ns} when ns != nil <- node(h, id), true <- name in @adjusted do
+      [prefix, local] = if name == "xmlns", do: ["xmlns", "xmlns"], else: String.split(name, ":", parts: 2)
+      [prefix, @html5_attr_ns[prefix], local]
+    else
+      _ -> [nil, nil, name]
     end
   end
 
@@ -577,7 +643,7 @@ defmodule RuBEAM.Native.XML do
   def namespace(h, id) do
     with idx when idx != nil <- ns_index(h),
          href when href != nil <- Map.get(idx, id) do
-      [elem(split_qname(name(h, id)), 0), href]
+      [if(html5?(h), do: elem(node(h, id), 5), else: elem(split_qname(name(h, id)), 0)), href]
     else
       _ -> nil
     end
@@ -689,7 +755,11 @@ defmodule RuBEAM.Native.XML do
                  pre style table tbody td tfoot th thead title tr ul)
 
   @doc "libxml2-style output: an element whose children are all elements gets them indented."
+  def to_xml({:xdoc, %{html: :html5}} = h, id), do: IO.iodata_to_binary(ser5(h, id, nil))
   def to_xml(h, id), do: IO.iodata_to_binary(ser(h, id, html?(h), 0))
+
+  def inner_xml({:xdoc, %{html: :html5}} = h, id), do: IO.iodata_to_binary(kids5(h, id))
+
   def inner_xml(h, id) do
     html? = html?(h)
     kids = children(h, id)
@@ -721,6 +791,8 @@ defmodule RuBEAM.Native.XML do
   children, a final newline, and a Content-Type <meta> added to <head> when it
   has none (on a copy: the document itself isn't changed).
   """
+  def html_document({:xdoc, %{html: :html5}} = h), do: IO.iodata_to_binary(kids5(h, 0))
+
   def html_document(h) do
     h = with_meta_charset(h)
 
@@ -772,7 +844,7 @@ defmodule RuBEAM.Native.XML do
         if html?, do: html_kids(h, kids, ""), else: Enum.map(kids, &ser(h, &1, html?, level))
 
       {:cdata, _, _, _, _, t} ->
-        ["<![CDATA[", t, "]]>"]
+        if html?, do: t, else: ["<![CDATA[", t, "]]>"]
 
       {:dtd, _, _, _, _, t} ->
         ["<!", t, ">"]
@@ -784,7 +856,11 @@ defmodule RuBEAM.Native.XML do
         ["<!--", t, "-->"]
 
       {:element, name, attrs, kids, _, _} ->
-        open = ["<", name, Enum.map(attrs, fn {k, v} -> [" ", k, "=\"", esc_attr(v), "\""] end)]
+        open =
+          ["<", name,
+           Enum.map(attrs, fn {k, v} ->
+             if html? and (v == nil or HTML.boolean_attr?(k)), do: [" ", k], else: [" ", k, "=\"", esc_attr(v || ""), "\""]
+           end)]
 
         cond do
           html? and name in @void -> [open, ">"]
@@ -806,6 +882,32 @@ defmodule RuBEAM.Native.XML do
         end
     end
   end
+
+  # The HTML standard's serialization, which Nokogiri::HTML5's nodes have
+  @void5 ~w(area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr)
+  @raw5 ~w(style script xmp iframe noembed noframes plaintext)
+
+  defp ser5(h, id, parent) do
+    case node(h, id) do
+      {:text, _, _, _, _, t} -> if parent in @raw5, do: t, else: esc5(t)
+      {:cdata, _, _, _, _, t} -> ["<![CDATA[", t, "]]>"]
+      {:comment, _, _, _, _, t} -> ["<!--", t, "-->"]
+      {:dtd, _, _, _, _, t} -> ["<!", t, ">"]
+      {:element, name, attrs, _, _, ns} ->
+        open = ["<", name, Enum.map(attrs, fn {k, v} -> [" ", k, "=\"", (v || "") |> esc5() |> String.replace("\"", "&quot;"), "\""] end), ">"]
+        if ns == nil and name in @void5, do: open, else: [open, kids5(h, id), "</", name, ">"]
+
+      _ ->
+        kids5(h, id)
+    end
+  end
+
+  defp kids5(h, id) do
+    parent = with {:element, name, _, _, _, nil} <- node(h, id), do: name, else: (_ -> nil)
+    Enum.map(children(h, id), &ser5(h, &1, parent))
+  end
+
+  def esc5(t), do: t |> esc() |> String.replace("\u00A0", "&nbsp;")
 
   def esc(t), do: t |> String.replace("&", "&amp;") |> String.replace("<", "&lt;") |> String.replace(">", "&gt;")
   def esc_attr(t), do: t |> esc() |> String.replace("\"", "&quot;")

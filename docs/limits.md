@@ -60,6 +60,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also
   one loaded later.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
+- A StringIO is a value: an object given one (`Zlib::GzipWriter.new(io)`) writes to a copy of its own. Take the
+  result from what gives it back (`gz.finish.string`).
+- In an included module's plain `def self.included(base)`, only calls on `base` and `base.class_eval` run. Other
+  statements there are skipped, without a message. (`included do` of a concern runs all of it.)
 - `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
   raise. `rubyzip`, `jwt` and `web-push` load; reading and writing archives, and signing, don't work yet.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`
@@ -89,6 +93,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`) don't yet. A socket the program drops without
   closing stays open until it ends: no garbage collector closes it.
 - A `Queue` is a value: a thread can't push to one made outside it (it raises).
+- `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the
+  lock: Erlang has no `flock`.
+- SQLite can't call Ruby: `define_function` on a connection is accepted, and a query that uses the function
+  raises, saying so.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
@@ -101,8 +109,17 @@ Persistent vectors for every `Array` (only vec-mode locals have them) and a map-
 time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,
 inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
 an app server that keeps app-object state across requests,
-ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats, more native shims,
-and `Nokogiri::HTML5` (gumbo's spec parser).
+ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats and
+more native shims.
+
+An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy:
+what's changed in it that way is lost, silently. One whose `initialize` makes a `Mutex` or a `Monitor` is shared
+instead ([semantics.md](semantics.md), "Objects shared by threads"): give such a class a lock, which it needs in
+Ruby too. An object with a lock that isn't made in a constant (`@instance ||= new`) is still a copy.
+
+Array's `-` and `|` don't see that an instance of a String subclass (a `SafeBuffer`) equals the plain String.
+`send(name)` with a name known only at run time doesn't find a method defined at the top level of the main file
+(`NoMethodError`). `helper do … end` with methods in the block doesn't compile.
 
 `author.posts` is an `ActiveRecord::AssociationRelation` where Rails makes a per-model subclass
 (`Post::ActiveRecord_AssociationRelation`), as every relation class is (see `DelegateCache`).

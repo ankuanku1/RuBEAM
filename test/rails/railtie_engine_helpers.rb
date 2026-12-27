@@ -19,7 +19,7 @@ PaneApp.initialize!
 class HomeController < ActionController::Base
   def index
     @title = title_of("home")
-    render inline: "<h1><%= @title %></h1><%= pane_frame(1) { pane_row('a', '<b>') } %>"
+    render inline: "<h1><%= @title %></h1><%= pane_frame(1) { pane_row('a', '<b>') } %><%= form_with(scope: :post, authenticity_token: false, url: '/') { |f| concat f.pane_field(:title, placeholder: true) } %>"
   end
 end
 

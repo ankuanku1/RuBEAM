@@ -1,0 +1,23 @@
+1
+"one"
+:there
+"one"
+["one", 3]
+"two"
+2
+true
+[nil, nil]
+42
+3
+"deadlock; recursive locking"
+false
+:no_size
+false
+["b"]
+nil
+0
+["instance-variable", nil]
+9
+1
+9
+0

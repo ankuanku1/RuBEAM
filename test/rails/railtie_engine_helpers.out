@@ -1,4 +1,4 @@
 200
-<h1>HomeController: home</h1><section id="pane_1"><b>a</b> <b>&lt;b&gt;</b></section>
+<h1>HomeController: home</h1><section id="pane_1"><b>a</b> <b>&lt;b&gt;</b></section><form action="/" accept-charset="UTF-8" method="post"><input type="hidden" name="utf8" value="&#x2713;" autocomplete="off" /><pane-field placeholder="Title" name="post[title]"></pane-field></form>
 defined in an initializer
 true

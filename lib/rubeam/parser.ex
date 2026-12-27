@@ -1109,8 +1109,14 @@ defmodule RuBEAM.Parser do
       :sym -> {node("symbol_node", l, %{"unescaped" => v}), skip1(st)}
       :dsym -> dsym_node(v, l, skip1(st))
       :regex -> regex_node(v, l, skip1(st))
-      :words -> {node("array_node", l, %{"elements" => Enum.map(v, &node("string_node", l, %{"unescaped" => &1}))}), skip1(st)}
-      :symbols -> {node("array_node", l, %{"elements" => Enum.map(v, &node("symbol_node", l, %{"unescaped" => &1}))}), skip1(st)}
+      :words ->
+        {els, st} = Enum.map_reduce(v, skip1(st), &string_node({&1, true}, l, &2))
+        {node("array_node", l, %{"elements" => els}), st}
+
+      :symbols ->
+        {els, st} = Enum.map_reduce(v, skip1(st), &dsym_node(&1, l, &2))
+        {node("array_node", l, %{"elements" => els}), st}
+
       :ivar -> {node("instance_variable_read_node", l, %{"name" => v}), skip1(st)}
       :cvar -> {node("class_variable_read_node", l, %{"name" => v}), skip1(st)}
       :gvar -> {gvar_node(v, l), skip1(st)}

@@ -7,7 +7,8 @@ class StringScanner
   attr_reader :string
 
   def initialize(string, *_opts)
-    @string = string
+    # (a SafeBuffer's text)
+    @string = string.to_str
     @pos = 0
     @last = nil   # [start, finish, groups] of the last match, or nil
     @prev = 0     # position before the last match (unscan)

@@ -10,6 +10,13 @@ module ActionView
       def _write_layout_method # :nodoc:
       end
 
+      # (without Rails' `include LayoutConditions`: a class with no conditions
+      # has an empty set of them, which always holds)
+      def layout(layout, conditions = {})
+        self._layout_conditions = conditions.transform_values { |v| Array(v).map(&:to_s) }
+        self._layout = layout
+      end
+
       def __resolve_layout(controller, lookup_context, formats, keys) # :nodoc:
         return __default_layout(controller, lookup_context, formats, keys) unless controller.send(:_conditional_layout?)
 
@@ -65,5 +72,18 @@ module ActionView
     def _layout(lookup_context, formats, keys)
       self.class.__resolve_layout(self, lookup_context, formats, keys)
     end
+
+    private
+      def _conditional_layout?
+        conditions = self.class._layout_conditions
+
+        if only = conditions[:only]
+          only.include?(action_name)
+        elsif except = conditions[:except]
+          !except.include?(action_name)
+        else
+          true
+        end
+      end
   end
 end

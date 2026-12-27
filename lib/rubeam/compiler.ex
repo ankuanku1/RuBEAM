@@ -108,7 +108,7 @@ defmodule RuBEAM.Compiler do
   @doc "Returns `{main_module, quoted, diagnostics}`. Raises Unsupported for constructs it can't compile yet."
   def compile!(ast, file \\ "nofile", main \\ nil, keep? \\ false) do
     main = main || Module.concat([RuBEAM.Prog, "P#{System.unique_integer([:positive])}"])
-    stmts = RuBEAM.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
+    stmts = RuBEAM.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() |> RuBEAM.Compiler.SharedObjects.run() end)
     {classes, top} = collect(stmts, main)
 
     # attribute readers compiled from the schema cache (RuBEAM.SchemaReaders):
@@ -119,7 +119,7 @@ defmodule RuBEAM.Compiler do
           {stmts, classes, top}
 
         src ->
-          stmts = Namespaces.flatten(body_list(ast["statements"]) ++ body_list(RuBEAM.Parser.parse_string!(src, "(schema cache)")["statements"])) |> self_mutators()
+          stmts = Namespaces.flatten(body_list(ast["statements"]) ++ body_list(RuBEAM.Parser.parse_string!(src, "(schema cache)")["statements"])) |> self_mutators() |> RuBEAM.Compiler.SharedObjects.run()
           {classes, top} = collect(stmts, main)
           {stmts, classes, top}
       end
@@ -532,6 +532,10 @@ defmodule RuBEAM.Compiler do
 
   # a class/module body's constant: its value is computed with self = the
   # class (`X = @list` reads the module's @list, `BASE = new`)
+  # (see Compiler.SharedObjects)
+  defp const_init(%{"__shared" => c} = val, lex, ctx),
+    do: quote(do: RuBEAM.Holder.sharing(unquote(c), fn -> unquote(const_init(Map.delete(val, "__shared"), lex, ctx)) end))
+
   defp const_init(val, [owner | _] = lex, ctx) when is_map_key(ctx.classes, owner) do
     {q, _} = c(val, %{ctx | lex: lex, kind: :class, class: owner, module: ctx.classes[owner].mod, method: nil})
     quote(do: (fn rb_self -> _ = rb_self; unquote(q) end).({:class, unquote(owner)}))
@@ -769,7 +773,8 @@ defmodule RuBEAM.Compiler do
     kind = if m == "attr_reader", do: :reader, else: :accessor
     all = if kind == :accessor, do: names ++ Enum.map(names, &(&1 <> "=")), else: names
     vis = if n["__private"], do: Map.merge(info.vis, Map.new(all, &{&1, n["__private"]})), else: Map.drop(info.vis, all)
-    %{info | attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
+    # (in place of a method of that name: an included module's, or one written before)
+    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)
@@ -857,7 +862,7 @@ defmodule RuBEAM.Compiler do
   defp schema_readers(file, stmts, classes) do
     with path when path != nil <- RuBEAM.SchemaReaders.path(file) do
       # (a changed cache compiles the program again: RuBEAM.Cache.store)
-      Process.put(:rubeam_extra_sources, [path])
+      Process.put(:rubeam_extra_sources, [path | Process.get(:rubeam_extra_sources) || []])
       src = RuBEAM.SchemaReaders.source(classes, stmts, RuBEAM.SchemaReaders.tables(path), &chain_defines?(classes, &1, &2))
       if System.get_env("RUBEAM_DEBUG_SCHEMA"), do: IO.puts(:stderr, "[schema readers] #{path}\n#{src}")
       src
@@ -1524,7 +1529,10 @@ defmodule RuBEAM.Compiler do
     new_obj =
       cond do
         base -> quote(do: RT.value_obj(%RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__}, unquote(base)))
-        RuBEAM.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new()})
+        Enum.any?(chain(ctx, info.name), &("RuBEAM::Shared" in &1.includes)) ->
+          quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new_shared()})
+
+        RuBEAM.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new_of(unquote(info.name))})
         true -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__})
       end
 
@@ -1944,6 +1952,9 @@ defmodule RuBEAM.Compiler do
     body =
       if may_match?(d["body"]) and not (mctx.quiet and leaves_match?(d["body"], mctx) == false) do
         saved = tmp()
+        # (one that asks has none until it matches: `if Regexp.last_match` in
+        # ActionView's Tags::Base isn't about its caller's)
+        body = if mctx.quiet, do: body, else: block([quote(do: RuBEAM.Regexp.restore(nil)), body])
 
         quote do
           unquote(saved) = RuBEAM.Regexp.last()
@@ -3980,6 +3991,17 @@ defmodule RuBEAM.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => "__native__", "block" => nil} = n, ctx) do
     {aq, nil, ctx} = c_args(n["arguments"], ctx)
 
+    # (`data.to_s`: a SafeBuffer's is itself, and a native takes its text)
+    aq =
+      if is_list(aq) and length(aq) == length(n["arguments"]["arguments"]) do
+        Enum.zip_with(aq, n["arguments"]["arguments"], fn
+          q, %{"type" => "call_node", "name" => "to_s", "arguments" => nil} -> quote(do: RT.plain_string(unquote(q)))
+          q, _ -> q
+        end)
+      else
+        aq
+      end
+
     with [{:sym, mod}, {:sym, fun} | rest] when is_binary(mod) and is_binary(fun) <- aq,
          {m, f} <- RuBEAM.Native.target(mod, fun, length(rest)) do
       {quote(do: unquote(m).unquote(f)(unquote_splicing(rest))), ctx}
@@ -4753,8 +4775,8 @@ defmodule RuBEAM.Compiler do
 
     {pat_names, call} =
       if rest,
-        do: {names ++ [rest], quote(do: RT.mlhs_rest(unquote(t), unquote(length(names))))},
-        else: {names, quote(do: RT.mlhs(unquote(t), unquote(length(names))))}
+        do: {names ++ [rest], quote(do: RT.mlhs_rest(unquote(t), unquote(length(names)), &env/0))},
+        else: {names, quote(do: RT.mlhs(unquote(t), unquote(length(names)), &env/0))}
 
     # like a single assignment to a captured variable: an error if it runs (it
     # may sit in the closure fallback of a loop that normally threads it)
@@ -4950,7 +4972,10 @@ defmodule RuBEAM.Compiler do
 
   defp c_test(%{"type" => t} = pat, s, true, ctx) when t in ~w(integer_node float_node string_node symbol_node nil_node true_node false_node) do
     {q, ctx} = c(pat, ctx)
-    {quote(do: unquote(s) == unquote(q)), ctx}
+    test = quote(do: unquote(s) == unquote(q))
+    # (an object that stands for a String, a MIME type, is asked: String#==)
+    test = if t == "string_node", do: quote(do: unquote(test) or (is_map(unquote(s)) and RT.case_eq(env(), unquote(q), unquote(s)))), else: test
+    {test, ctx}
   end
 
   defp c_test(%{"type" => "range_node", "left" => %{"type" => "integer_node", "value" => a}, "right" => %{"type" => "integer_node", "value" => b}} = r, s, true, ctx) do
@@ -5520,7 +5545,8 @@ defmodule RuBEAM.Compiler do
   # self's writer is its class's (or, in a module, whatever includes it has)
   # a class's: some other class's accessor says nothing of it, and write_through
   # finds its writer, or the variable behind its reader
-  defp own_attr_setter?(%{kind: :class}, rr, _attr) when rr == nil or :erlang.map_get("type", rr) == "self_node", do: false
+  # (nor of a method of the program's own top level, which has no accessors)
+  defp own_attr_setter?(%{kind: kind}, rr, _attr) when kind in [:class, :main] and (rr == nil or :erlang.map_get("type", rr) == "self_node"), do: false
 
   defp own_attr_setter?(ctx, rr, attr) do
     if (rr == nil or rr["type"] == "self_node") and ctx.kind == :instance and is_map_key(ctx.classes, ctx.class) do
@@ -5660,7 +5686,7 @@ defmodule RuBEAM.Compiler do
             case op do
               o when o in ["==", "!="] ->
                 quote do
-                  if is_binary(unquote(a)) or is_atom(unquote(a)) or is_integer(unquote(a)) or unquote(eq_identity(a)),
+                  if (is_binary(unquote(a)) and not is_map(unquote(b))) or is_atom(unquote(a)) or is_integer(unquote(a)) or unquote(eq_identity(a)),
                     do: unquote(erl(@cmp_ops[o], a, b)),
                     else: unquote(slow)
                 end
@@ -5930,9 +5956,10 @@ defmodule RuBEAM.Compiler do
   defp self_block?(body, ctx),
     do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body))) and not calls_super?(body)
 
-  # a lambda made in a class method is kept, and may run on another self that has
-  # the class's methods too: has_one_attached's `-> { where(name: name) }` runs on
-  # a relation. As one in a class body, it's compiled for both
+  # a lambda or `proc { … }` made in a class method is kept, and may run on another
+  # self that has the class's methods too: has_one_attached's `-> { where(name: name) }`
+  # runs on a relation, and `scope`'s `proc { all._exec_scope(…) }` on a subclass.
+  # As one in a class body, it's compiled for both
   defp made_to_keep(%{kind: :class} = ctx, true), do: %{ctx | method: nil}
   defp made_to_keep(ctx, _), do: ctx
 
@@ -6241,7 +6268,7 @@ defmodule RuBEAM.Compiler do
           nreq = length(ps.req)
           # (a lambda doesn't take an array apart)
           bind = if lambda?, do: :mlhs_rest, else: :block_rest
-          [quote(do: unquote(Enum.map(ps.req, &v/1) ++ [v(ps.rest)]) = RT.unquote(bind)(unquote(args), unquote(nreq)))]
+          [quote(do: unquote(Enum.map(ps.req, &v/1) ++ [v(ps.rest)]) = RT.unquote(bind)(unquote_splicing([args, nreq] ++ if(lambda?, do: [], else: [quote(do: &env/0)]))))]
 
         names == [] ->
           [quote(do: _ = unquote(args))]
@@ -6259,7 +6286,7 @@ defmodule RuBEAM.Compiler do
            end]
 
         true ->
-          [quote(do: unquote(Enum.map(names, &v/1)) = RT.block_args(unquote(args), unquote(length(names))))]
+          [quote(do: unquote(Enum.map(names, &v/1)) = RT.block_args(unquote(args), unquote(length(names)), &env/0))]
       end
 
     # `|a, &blk|`: the block given to the call comes with its arguments (RT.block_arg)
@@ -6277,8 +6304,8 @@ defmodule RuBEAM.Compiler do
 
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter
-      self_block?(b["body"], made_to_keep(ctx, lambda?)) ->
-        sf = self_block_fun(b, bind, args, made_to_keep(bctx, lambda?), lambda?)
+      self_block?(b["body"], made_to_keep(ctx, lambda? or b["__proc"] == true)) ->
+        sf = self_block_fun(b, bind, args, made_to_keep(bctx, lambda? or b["__proc"] == true), lambda?)
         {quote(do: %RuBEAM.Proc{lambda: unquote(lambda?), params: unquote(params), body: {:self_compiled, unquote(f), unquote(sf)}}), ctx}
 
       lambda? ->
@@ -7189,7 +7216,7 @@ defmodule RuBEAM.Compiler do
         {quote(do: rb_blk != nil), ctx}
 
       name in ["lambda", "proc"] and match?(%{"type" => "block_node"}, n["block"]) ->
-        c_block(n["block"], ctx, name == "lambda")
+        c_block(Map.put(n["block"], "__proc", true), ctx, name == "lambda")
 
       # in a class method (boot code): a call on the class (`include Module.new`)
       name in ["include", "private"] and ctx.kind == :class ->
@@ -7504,7 +7531,7 @@ defmodule RuBEAM.Compiler do
         pnames == [] -> []
         ps.rest != nil -> [quote(do: unquote(Enum.map(pnames, &v/1)) = RT.block_rest(unquote(args_q), unquote(length(ps.req))))]
         length(ps.req) == 1 -> [quote(do: unquote(v(hd(ps.req))) = hd(unquote(args_q)))]
-        true -> [quote(do: unquote(Enum.map(ps.req, &v/1)) = RT.block_args(unquote(args_q), unquote(length(ps.req))))]
+        true -> [quote(do: unquote(Enum.map(ps.req, &v/1)) = RT.block_args(unquote(args_q), unquote(length(ps.req)), &env/0))]
       end
     end
 
@@ -8270,7 +8297,11 @@ defmodule RuBEAM.Compiler do
 
   defp index_through_reader?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => "call_node"} = rr,
                                "arguments" => %{"arguments" => [key]}}),
-       do: RuBEAM.Mutation.plain_key?(key) and through_reader?(rr) and not RuBEAM.Mutation.fresh_value?(rr)
+       do: RuBEAM.Mutation.plain_key?(key) and (through_reader?(rr) or index_through_reader?(rr)) and not RuBEAM.Mutation.fresh_value?(rr)
+
+  defp index_through_reader?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => t}, "arguments" => %{"arguments" => [key]}})
+       when t in ["local_variable_read_node", "instance_variable_read_node"],
+       do: RuBEAM.Mutation.plain_key?(key)
 
   defp index_through_reader?(_), do: false
 
@@ -8298,6 +8329,7 @@ defmodule RuBEAM.Compiler do
         cond do
           is_map_key(methods, writer) -> {:writer, writer}
           mentions_ivar?(body, "@" <> m) and not returns_ivar?(body, "@" <> m) -> :computed
+          mentions_ivar?(body, "@" <> m) and not only_ivar?(body, "@" <> m) -> :either
           true -> nil
         end
     end
@@ -8307,6 +8339,16 @@ defmodule RuBEAM.Compiler do
   defp mentions_ivar?(%{} = n, iv), do: Enum.any?(Map.values(n), &mentions_ivar?(&1, iv))
   defp mentions_ivar?(l, iv) when is_list(l), do: Enum.any?(l, &mentions_ivar?(&1, iv))
   defp mentions_ivar?(_, _), do: false
+
+  # is it always the ivar's (`@x`, or `@x = …`), with nothing returned earlier
+  defp only_ivar?(%{"type" => "instance_variable_" <> _, "name" => iv}, iv), do: true
+  defp only_ivar?(%{"type" => "statements_node", "body" => [_ | _] = b}, iv), do: only_ivar?(List.last(b), iv) and not returns?(b)
+  defp only_ivar?(_, _), do: false
+
+  defp returns?(%{"type" => "return_node"}), do: true
+  defp returns?(%{} = n), do: Enum.any?(Map.values(n), &returns?/1)
+  defp returns?(l) when is_list(l), do: Enum.any?(l, &returns?/1)
+  defp returns?(_), do: false
 
   # can the method's value be the ivar's: its last expression, or a `return`
   defp returns_ivar?(body, iv), do: tail_ivar?(body, iv) or return_ivar?(body, iv)

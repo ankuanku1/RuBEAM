@@ -22,3 +22,5 @@ begin
 rescue NoMethodError => e
   puts e.message[/private method 'close'/]
 end
+
+p config.tracing.level, config.tracing.rate, config.tracing.writers.to_h, config.x.named

@@ -15,6 +15,37 @@ class Monitor
   def new_cond = ConditionVariable.new
 end
 
+module RuBEAM
+  # (as SharedMutex, and a thread may take one it has)
+  class SharedMonitor < ::Monitor
+    def initialize = @key = __native__(:Lock, :key)
+    def enter = __native__(:Lock, :acquire, @key)
+    def mon_enter = enter
+    def try_enter = __native__(:Lock, :acquire, @key, 0)
+    def mon_try_enter = try_enter
+
+    def exit
+      raise ThreadError, "current thread not owner" unless mon_owned?
+      __native__(:Lock, :release, @key)
+    end
+
+    def mon_exit = self.exit
+
+    def synchronize
+      enter
+      begin
+        yield
+      ensure
+        __native__(:Lock, :release, @key)
+      end
+    end
+
+    def mon_synchronize(&) = synchronize(&)
+    def mon_locked? = __native__(:Lock, :locked?, @key)
+    def mon_owned? = __native__(:Lock, :owned?, @key)
+  end
+end
+
 module MonitorMixin
   def mon_initialize = nil
   def synchronize = yield

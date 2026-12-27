@@ -1,0 +1,3 @@
+<h1>One</h1>
+<%= render @item %>
+<% cache_if @item.id > 1, "footer" do %><footer>never cached</footer><% end %>

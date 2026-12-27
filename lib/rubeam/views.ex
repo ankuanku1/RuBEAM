@@ -113,10 +113,14 @@ defmodule RuBEAM.Views do
   end
 
   defp define(path, virtual, erb) do
-    src = "def #{method_name(path)}(local_assigns, output_buffer, &_)\n@virtual_path = #{inspect(virtual)}\n" <> translate(erb) <> "\nend\n"
+    src = "def #{method_name(path)}(local_assigns, output_buffer, &_)\n@virtual_path = #{inspect(virtual)}\n" <> translate(erb, not text?(path)) <> "\nend\n"
 
     src |> Parser.parse!(path, RuBEAM.Loader.file_opts(path)) |> body() |> hd() |> given_buffer() |> locals()
   end
+
+  # (fresh.text.erb, fresh.ja.text+phone.erb: a plain text template's values
+  # aren't escaped, ActionView::Template::Handlers::ERB.escape_ignore_list)
+  defp text?(path), do: path |> Path.basename() |> String.split(".") |> tl() |> Enum.any?(&(&1 |> String.split("+") |> hd() == "text"))
 
   # `<%# locals: (size:, color: "red") %>`: left to be compiled when it's rendered,
   # as Rails does, which gives the method those parameters (not done here yet)
@@ -140,13 +144,16 @@ defmodule RuBEAM.Views do
   on every controller's views (classes are closed here: there's no view class
   per controller). The app's own `…Helper` modules and the modules given to
   `helper` are included; a controller's `helper_method :x` is a view method
-  calling the controller's, and so are its flash types (`alert`, `notice` and
+  calling the controller's (one Rails or a gem declares in a concern too: the
+  forms' authenticity token), and so are its flash types (`alert`, `notice` and
   those given to `add_flash_types`), which Rails makes with it.
   """
   def helpers(stmts) do
     {mods, meths} = scan(stmts, [], {[], []})
     mods = Enum.uniq(mods)
+    # (the app's of the same name is the one a controller has)
     meths = Enum.uniq(meths)
+    meths = Enum.reject(meths, &(match?({:library, _}, &1) and elem(&1, 1) in meths))
 
     if mods == [] and meths == [] do
       []
@@ -154,12 +161,22 @@ defmodule RuBEAM.Views do
       src =
         "module ActionView\n  class Base\n" <>
           Enum.map_join(mods, "", &"    include ::#{&1}\n") <>
-          Enum.map_join(meths, "", &"    def #{&1}(*a, **k, &b) = controller.send(:#{&1}, *a, **k, &b)\n") <>
+          Enum.map_join(meths, "", &helper_def/1) <>
           "  end\nend\n"
 
       src |> Parser.parse_string!("rubeam/views (helpers)") |> body()
     end
   end
+
+  # (forms and csrf_meta_tags ask `defined?(protect_against_forgery?)`, which it
+  # isn't in a mailer's view, or in one with no controller: false says the same)
+  defp helper_def({:library, "protect_against_forgery?" = m}), do: "    def #{m} = controller.respond_to?(:#{m}, true) && controller.send(:#{m})\n"
+
+  defp helper_def({:library, m}) do
+    "    def #{m}(*a, **k, &b) = controller.respond_to?(:#{m}, true) ? controller.send(:#{m}, *a, **k, &b) : super\n"
+  end
+
+  defp helper_def(m), do: "    def #{m}(*a, **k, &b) = controller.send(:#{m}, *a, **k, &b)\n"
 
   defp scan(%{"type" => t} = n, path, acc) when t in ["class_node", "module_node"] do
     name = RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"]
@@ -172,7 +189,22 @@ defmodule RuBEAM.Views do
         else: acc
 
     acc = if not app? and full == ["ActionController", "Flash"], do: {elem(acc, 0), ["notice", "alert" | elem(acc, 1)]}, else: acc
-    acc = if app?, do: Enum.reduce((n["body"] && n["body"]["body"]) || [], acc, &helper_call/2), else: acc
+    stmts = (n["body"] && n["body"]["body"]) || []
+    acc = if app?, do: Enum.reduce(stmts, acc, &helper_call/2), else: acc
+
+    # a concern's (`included do helper_method :signed_in? end`), the app's and the
+    # libraries' (ActionController::RequestForgeryProtection, turbo-rails)
+    acc =
+      for %{"type" => "call_node", "receiver" => nil, "name" => "included", "block" => %{"body" => %{"body" => inc}}} <- stmts, st <- inc, reduce: acc do
+        {mods, meths} = acc ->
+          if app? do
+            helper_call(st, acc)
+          else
+            {_, found} = helper_call(st, {[], []})
+            {mods, Enum.map(found, &{:library, &1}) ++ meths}
+          end
+      end
+
     scan(n["body"], full, acc)
   end
 
@@ -194,11 +226,16 @@ defmodule RuBEAM.Views do
     {mods, Enum.reverse(for(%{"type" => "symbol_node", "unescaped" => m} <- args, do: m)) ++ meths}
   end
 
+  # `helper_method :view_cache_dependencies if respond_to?(:helper_method)` (AbstractController::Caching)
+  defp helper_call(%{"type" => "if_node", "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "respond_to?",
+                     "arguments" => %{"arguments" => [%{"unescaped" => m}]}}, "statements" => %{"body" => stmts}}, acc) when m in ["helper_method", "helper"],
+       do: Enum.reduce(stmts, acc, &helper_call/2)
+
   defp helper_call(_, acc), do: acc
 
   # --- ERB to Ruby, as Erubi (with ActionView's handler) --------------------
   @doc "Ruby source writing the template's output to @output_buffer"
-  def translate(erb) do
+  def translate(erb, escape \\ true) do
     {src, pos, _bol} =
       Regex.scan(@regexp, erb, return: :index)
       |> Enum.reduce({[], 0, true}, fn [{s, l} | groups], {src, pos, bol} ->
@@ -214,7 +251,7 @@ defmodule RuBEAM.Views do
           case ch do
             "=" ->
               rspace = if tailch not in [nil, ""], do: nil, else: rspace
-              src |> add_expression(indicator, code, s) |> add_text(rspace || "")
+              src |> add_expression(if(escape, do: indicator, else: "=="), code, s) |> add_text(rspace || "")
 
             c when c in [nil, "-"] ->
               if lspace && rspace,

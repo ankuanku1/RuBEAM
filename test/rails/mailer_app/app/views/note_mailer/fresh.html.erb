@@ -1,0 +1,2 @@
+<p><%= link_to @title, note_url(3) %> <%= url_for(controller: "notes", action: "index") %></p>
+<p><%= respond_to?(:note_path) %> <%= respond_to?(:note_url) %> <%= notes_url(page: 2) %></p>

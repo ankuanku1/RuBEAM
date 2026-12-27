@@ -1528,6 +1528,18 @@ defmodule RuBEAM.Runtime do
     {nil, c2, if(c2 === coll, do: :same, else: :mutated)}
   end
 
+  # (no writer answered either: method_missing makes the value, a relation its
+  # model's scope, `all.failed.to_sql`)
+  defp through_missing(env, outer, writer, new, kind, m) do
+    {_, o2, k} = mutating(env, outer, writer, [new], nil, nil)
+    {nil, o2, k}
+  rescue
+    e in RuBEAM.RubyError ->
+      if match?(%Obj{class: "NoMethodError"}, e.value) and String.contains?(to_string(e.value.ivars[:"@message"]), "'#{writer}'"),
+        do: if(kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m)),
+        else: reraise(e, __STACKTRACE__)
+  end
+
   # `x.r.m(...)` changed the value x.r returned: store it back into the
   # attribute / memoized ivar behind the reader. (Not through an `r=` writer:
   # a computed reader's writer may do something else entirely — Nokogiri's
@@ -1559,14 +1571,25 @@ defmodule RuBEAM.Runtime do
         if kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m)
 
       # unchanged (a method guessed mutating by its name)
-      Map.get(RuBEAM.Holder.state(outer.ivars), civ || iv, :__rubeam_undef__) === new ->
+      Map.get(RuBEAM.Holder.state(outer.ivars), if(civ in [nil, :either], do: iv, else: civ), :__rubeam_undef__) === new ->
         {nil, outer, :same}
+
+      # `return @name.split(":").last if …; @name`: the ivar's value now, or another
+      # that has nowhere to go (it was stored as the @name)
+      civ == :either ->
+        if RuBEAM.Holder.key?(outer.ivars, iv) and I.call(outer, r, [], nil, nil, env) === RuBEAM.Holder.get(outer.ivars, iv),
+          do: {nil, RuBEAM.Holder.put(outer, iv, new), :mutated},
+          else: if(kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m))
 
       civ != nil ->
         {nil, RuBEAM.Holder.put(outer, civ, new), :mutated}
 
       RuBEAM.Holder.key?(outer.ivars, iv) ->
         {nil, RuBEAM.Holder.put(outer, iv, new), :mutated}
+
+      # `relation.first.name << s`: a row, which the relation doesn't keep
+      r in ["first", "last"] ->
+        {nil, outer, :same}
 
       # a reader method_missing answers (Rails::Railtie::Configuration's
       # `config.action_dispatch`): back through the writer it answers too.
@@ -1577,8 +1600,7 @@ defmodule RuBEAM.Runtime do
         if kind == :maybe and I.call(outer, r, [], nil, nil, env) === new do
           {nil, outer, :same}
         else
-          {_, o2, k} = mutating(env, outer, r <> "=", [new], nil, nil)
-          {nil, o2, k}
+          through_missing(env, outer, r <> "=", new, kind, m)
         end
 
       # (a writer of its own, `def children=`, isn't called: it may do more than
@@ -1593,6 +1615,12 @@ defmodule RuBEAM.Runtime do
 
   # class-level state (class_attribute, singleton readers): through the
   # class's writer; the class value itself doesn't change
+  # `rows.last.cells << c`
+  def write_through(_env, [_ | _] = outer, r, new, _kind, _m) when r in ["first", "last"] do
+    i = if r == "first", do: 0, else: -1
+    if Enum.at(outer, i) === new, do: {nil, outer, :same}, else: {nil, List.replace_at(outer, i, new), :mutated}
+  end
+
   def write_through(env, {:class, c} = outer, r, new, kind, m) do
     cond do
       # unchanged (a method guessed mutating by its name): a writer of its own
@@ -1618,7 +1646,8 @@ defmodule RuBEAM.Runtime do
         if :persistent_term.get({:rubeam_civar, env.program.main, c, iv}, :__rubeam_undef__) !== new, do: set_civar(env.program.main, outer, iv, new)
         {nil, outer, :same}
 
-      kind == :maybe ->
+      # (`User.first.post.touch`: a row)
+      kind == :maybe or r in ["first", "last"] ->
         {nil, outer, :same}
 
       true ->
@@ -1798,8 +1827,32 @@ defmodule RuBEAM.Runtime do
   def hash_merge(_pairs, other), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(other)} into Hash")
 
   # Block argument normalisation (procs are lenient; auto-splat a single array).
+  def plain_string(%Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
+  def plain_string(s), do: s
+
   def arg1([x | _]), do: x
   def arg1([]), do: nil
+
+  # `a, b = v`, `|a, b|` given one object: its to_ary, if it has one (a relation's
+  # records). `env` is a function, called only for an object
+  defp elements(%Obj{ivars: iv} = o, env) when not is_map_key(iv, :__value__) do
+    env = env.()
+
+    if I.call(o, "respond_to?", [{:sym, "to_ary"}, true], nil, nil, env) == true do
+      case I.call(o, "to_ary", [], nil, nil, env) do
+        l when is_list(l) -> l
+        nil -> [o]
+        x -> RubyError.raise!("TypeError", "can't convert #{Values.shown_class(o.class)} to Array (#{Values.shown_class(o.class)}#to_ary gives #{Values.shown_class(Values.class_of(x))})")
+      end
+    else
+      [o]
+    end
+  end
+
+  defp elements(v, _), do: [v]
+
+  def block_args([%Obj{} = o], n, env) when n > 1, do: block_args(elements(o, env), n)
+  def block_args(args, n, _), do: block_args(args, n)
 
   def block_args(args, n) do
     args =
@@ -1829,14 +1882,25 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  def mlhs(v, n, _) when is_list(v), do: pad(v, n)
+  def mlhs(%Obj{ivars: %{__value__: _}} = v, n, _), do: mlhs(v, n)
+  def mlhs(v, n, env), do: v |> elements(env) |> pad(n)
+
   def mlhs(v, n) when is_list(v), do: pad(v, n)
   def mlhs(%Obj{ivars: %{__value__: v}}, n) when is_list(v), do: pad(v, n)
   def mlhs(v, n), do: pad([v], n)
 
   @doc "`{ |a, *rest| }`: a lone array is taken apart, as for `|a, b|` (not for `|*rest|`)"
+  def block_rest([%Obj{} = o], n, env) when n > 0, do: block_rest(elements(o, env), n)
+  def block_rest(args, n, _), do: block_rest(args, n)
+
   def block_rest([l], n) when is_list(l) and n > 0, do: mlhs_rest(l, n)
   def block_rest([%Obj{ivars: %{__value__: l}}], n) when is_list(l) and n > 0, do: mlhs_rest(l, n)
   def block_rest(args, n), do: mlhs_rest(args, n)
+
+  def mlhs_rest(%Obj{ivars: %{__value__: _}} = v, n, _), do: mlhs_rest(v, n)
+  def mlhs_rest(%Obj{} = v, n, env), do: v |> elements(env) |> mlhs_rest(n)
+  def mlhs_rest(v, n, _), do: mlhs_rest(v, n)
 
   def mlhs_rest(%Obj{ivars: %{__value__: v}}, n) when is_list(v), do: mlhs_rest(v, n)
 

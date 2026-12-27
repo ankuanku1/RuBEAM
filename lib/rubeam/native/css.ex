@@ -7,7 +7,7 @@ defmodule RuBEAM.Native.CSS do
   `^=` `$=` `*=` `|=`, quoted or bare values), combinators (descendant, `>`,
   `+`, `~`), selector lists (`a, b`), and `:first-child` `:last-child`
   `:only-child` `:nth-child(n|odd|even|an+b)` `:first-of-type` `:last-of-type`
-  `:empty` `:not(simple selector)`.
+  `:empty` `:not(simple selector)` `:has(selectors)`.
   """
   alias RuBEAM.Native.XML
 
@@ -70,6 +70,9 @@ defmodule RuBEAM.Native.CSS do
   defp compound("#" <> rest, c), do: (fn {id, r} -> compound(r, %{c | id: id}) end).(ident(rest))
   defp compound("." <> rest, c), do: (fn {cl, r} -> compound(r, %{c | classes: [cl | c.classes]}) end).(ident(rest))
 
+  # (Nokogiri takes XPath's `[@name=…]` too)
+  defp compound("[@" <> rest, c), do: compound("[" <> rest, c)
+
   defp compound("[" <> rest, c) do
     {name, rest} = ident(String.trim_leading(rest))
     rest = String.trim_leading(rest)
@@ -98,6 +101,11 @@ defmodule RuBEAM.Native.CSS do
         {"not", "(" <> inner} ->
           {sel, rest} = complex(String.trim_leading(inner), nil, [])
           {{:not, Enum.reverse(sel)}, close_paren(rest)}
+
+        # `gallery:has(a + a)`, `:has(> img)`: each selector within the element
+        {"has", "(" <> inner} ->
+          {sels, rest} = has(String.trim_leading(inner), [])
+          {{:has, sels}, rest}
 
         {"nth-child", "(" <> inner} ->
           [arg, rest] = String.split(inner, ")", parts: 2)
@@ -140,6 +148,27 @@ defmodule RuBEAM.Native.CSS do
   defp attr_value("\"" <> rest), do: (fn [v, r] -> {v, r} end).(String.split(rest, "\"", parts: 2))
   defp attr_value("'" <> rest), do: (fn [v, r] -> {v, r} end).(String.split(rest, "'", parts: 2))
   defp attr_value(src), do: ident(src)
+
+  # the selectors of a `:has(…)`, each ending in the element it's asked of
+  defp has(src, acc) do
+    {comb, src} =
+      case src do
+        ">" <> s -> {:child, s}
+        "+" <> s -> {:next, s}
+        "~" <> s -> {:after, s}
+        s -> {:descendant, s}
+      end
+
+    if comb in [:next, :after], do: RuBEAM.RubyError.raise!("Nokogiri::CSS::SyntaxError", "unsupported: :has() of what follows the element")
+    {sel, rest} = complex(String.trim_leading(src), nil, [])
+    [{first, nil} | more] = sel
+    sel = Enum.reverse([{:scope, nil}, {first, comb} | more])
+
+    case String.trim_leading(rest) do
+      "," <> s -> has(String.trim_leading(s), [sel | acc])
+      s -> {[sel | acc], close_paren(s)}
+    end
+  end
 
   # an+b -> {a, b}
   defp nth("odd"), do: {2, 1}
@@ -190,6 +219,8 @@ defmodule RuBEAM.Native.CSS do
 
   defp element_sibs(h, id), do: XML.siblings(h, id) |> Enum.filter(&element?(h, &1))
 
+  defp compound?({:scope, el}, _h, id), do: el == id
+
   defp compound?(c, h, id) do
     {name, attrs} = XML.element_info(h, id)
 
@@ -230,6 +261,11 @@ defmodule RuBEAM.Native.CSS do
   defp pseudo?(:"last-of-type", h, id, name), do: element_sibs(h, id) |> Enum.filter(&(elem(XML.element_info(h, &1), 0) == name)) |> List.last() == id
   defp pseudo?(:empty, h, id, _), do: XML.children(h, id) == []
   defp pseudo?({:not, sel}, h, id, _), do: not complex?(sel, h, id)
+
+  defp pseudo?({:has, sels}, h, id, _) do
+    sels = Enum.map(sels, fn sel -> Enum.map(sel, fn {c, comb} -> {if(c == :scope, do: {:scope, id}, else: c), comb} end) end)
+    Enum.any?(XML.descendants(h, id), fn d -> element?(h, d) and Enum.any?(sels, &complex?(&1, h, d)) end)
+  end
 
   defp pseudo?({:nth, {a, b}}, h, id, _) do
     n = Enum.find_index(element_sibs(h, id), &(&1 == id)) + 1

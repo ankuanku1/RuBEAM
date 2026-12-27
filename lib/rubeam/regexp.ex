@@ -39,7 +39,9 @@ defmodule RuBEAM.Regexp do
         # (bytes that aren't UTF-8, without /n: a pattern in another encoding)
         foreign? = not String.valid?(src) and not String.contains?(flags, "n")
         pat = if foreign?, do: {:foreign, rx.re_pattern}, else: rx.re_pattern
-        entry = {pat, Regex.names(rx), rx, if(String.valid?(src), do: literal(src, flags) || prog(src, flags))}
+        # (as they're written: Regex.names sorts them)
+        names = Enum.sort_by(Regex.names(rx), &(case :binary.match(src, "?<" <> &1 <> ">") do {at, _} -> at; :nomatch -> 0 end))
+        entry = {pat, names, rx, if(String.valid?(src), do: literal(src, flags) || prog(src, flags))}
         if String.valid?(src) and utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
         RuBEAM.Once.put(key, entry)
         entry
@@ -130,9 +132,16 @@ defmodule RuBEAM.Regexp do
   defp re_first(pat, str, offset) do
     case re_run(str, pat, [{:offset, offset}, {:capture, :all, :index}]) do
       :nomatch -> :nomatch
-      {:match, idxs} -> idxs
+      {:match, idxs} -> all_groups(idxs, group_count(pat))
     end
   end
+
+  # PCRE leaves out the last groups when they took no part in the match
+  # (`/(b)(x)?/`); in Ruby they're there, as nil
+  defp group_count({:re_pattern, n, _, _, _}), do: n
+  defp group_count({:foreign, pat}), do: group_count(pat)
+  defp all_groups(idxs, 0), do: idxs
+  defp all_groups(idxs, n), do: if(length(idxs) > n, do: idxs, else: idxs ++ List.duplicate({-1, 0}, n + 1 - length(idxs)))
 
   defp re_run(str, pat, opts) do
     :re.run(str, pat, opts)
@@ -172,7 +181,7 @@ defmodule RuBEAM.Regexp do
   end
 
   defp translate(src) do
-    src = src |> String.replace("\\h", "[0-9a-fA-F]") |> posix() |> boundaries() |> unicode_escapes()
+    src = src |> hex_digits() |> classes() |> posix() |> boundaries() |> unicode_escapes()
     # Ruby: once a regexp has named groups, plain (...) groups don't capture
     src = if String.contains?(src, "(?<") and Regex.match?(~r/\(\?<[a-zA-Z_]/, src), do: uncapture(src), else: src
 
@@ -180,6 +189,73 @@ defmodule RuBEAM.Regexp do
       "(?" <> String.replace(on, "m", "s") <> if(off != "", do: "-" <> String.replace(off, "m", "s"), else: "")
     end)
   end
+
+  # Ruby's \h and \H are hex digits (PCRE's: horizontal space)
+  defp hex_digits(src) do
+    if String.contains?(src, ["\\h", "\\H"]) do
+      Regex.replace(~r/\\(.)/su, src, fn _, "h" -> "[0-9a-fA-F]"; _, "H" -> "[^0-9a-fA-F]"; all, _ -> all end)
+    else
+      src
+    end
+  end
+
+  # A class in a class (`[a-z[0-9]]`, either) and an intersection
+  # (`[a-z&&[^aeiou]]`, both), which PCRE hasn't: `(?:[a-z]|[0-9])` and
+  # `(?:(?=[a-z])[^aeiou])`. A class with neither is left as it's written.
+  defp classes(src) do
+    if String.contains?(src, "[") and Regex.match?(~r/&&|\[[^\]]*\[(?!:)/s, src), do: classes(src, []), else: src
+  end
+
+  defp classes(<<"\\", c::utf8, rest::binary>>, acc), do: classes(rest, [acc, "\\", <<c::utf8>>])
+
+  defp classes(<<"[", rest::binary>> = src, acc) do
+    case class(rest) do
+      {parts, neg, rest} -> classes(rest, [acc, one_class(parts, neg)])
+      # (not closed: for PCRE to say)
+      nil -> IO.iodata_to_binary([acc, src])
+    end
+  end
+
+  defp classes(<<c::utf8, rest::binary>>, acc), do: classes(rest, [acc, <<c::utf8>>])
+  defp classes(<<>>, acc), do: IO.iodata_to_binary(acc)
+
+  # after its `[`: {[{its text, the classes in it}, …] (one for each side of a `&&`), negated?, the rest}
+  defp class(<<"^", rest::binary>>), do: with({parts, _, rest} <- class(rest), do: {parts, true, rest})
+  defp class(<<"]", rest::binary>>), do: class(rest, "\\]", [], [])
+  defp class(src), do: class(src, "", [], [])
+
+  defp class(<<"]", rest::binary>>, text, inner, parts), do: {Enum.reverse([{text, Enum.reverse(inner)} | parts]), false, rest}
+  defp class(<<"&&", rest::binary>>, text, inner, parts), do: class(rest, "", [], [{text, Enum.reverse(inner)} | parts])
+
+  defp class(<<"[:", rest::binary>> = src, text, inner, parts) do
+    case Regex.run(~r/\A\[:\^?[a-z]+:\]/, src) do
+      [name] -> class(binary_part(src, byte_size(name), byte_size(src) - byte_size(name)), text <> name, inner, parts)
+      nil -> nested(":" <> rest, text, inner, parts)
+    end
+  end
+
+  defp class(<<"[", rest::binary>>, text, inner, parts), do: nested(rest, text, inner, parts)
+  defp class(<<"\\", c::utf8, rest::binary>>, text, inner, parts), do: class(rest, <<text::binary, "\\", c::utf8>>, inner, parts)
+  defp class(<<c::utf8, rest::binary>>, text, inner, parts), do: class(rest, <<text::binary, c::utf8>>, inner, parts)
+  defp class(_, _, _, _), do: nil
+
+  defp nested(rest, text, inner, parts) do
+    with {p, neg, rest} <- class(rest), do: class(rest, text, [one_class(p, neg) | inner], parts)
+  end
+
+  defp one_class([{text, []}], neg), do: "[#{if neg, do: "^"}#{text}]"
+  defp one_class(parts, true), do: "(?:(?!#{one_class(parts, false)})[\\s\\S])"
+  defp one_class([part], false), do: either(part)
+
+  defp one_class(parts, false) do
+    {seen, [last]} = Enum.split(parts, -1)
+    "(?:#{Enum.map_join(seen, &"(?=#{either(&1)})")}#{either(last)})"
+  end
+
+  defp either({"", []}), do: "(?!)"
+  defp either({text, []}), do: "[#{text}]"
+  defp either({"", inner}), do: "(?:#{Enum.join(inner, "|")})"
+  defp either({text, inner}), do: "(?:[#{text}]|#{Enum.join(inner, "|")})"
 
   # Ruby's POSIX bracket classes are Unicode-aware; PCRE's (without UCP) are ASCII
   @posix %{
@@ -335,12 +411,17 @@ defmodule RuBEAM.Regexp do
       [_] = m when elem(entry, 3) != nil ->
         if :binary.match(str, "\n") == :nomatch,
           do: [m],
-          else: elem(re_run(str, pat, [:global, {:capture, :all, :index}]), 1)
+          else: every(pat, str)
 
       _ ->
-        {:match, all} = re_run(str, pat, [:global, {:capture, :all, :index}])
-        all
+        every(pat, str)
     end
+  end
+
+  defp every(pat, str) do
+    {:match, all} = re_run(str, pat, [:global, {:capture, :all, :index}])
+    n = group_count(pat)
+    if n == 0, do: all, else: Enum.map(all, &all_groups(&1, n))
   end
 
   defp prog_all(p, str, offset) do
@@ -370,7 +451,7 @@ defmodule RuBEAM.Regexp do
       {m, "$&"} -> group(m, 0)
       {m, "$`"} -> pre_match(m)
       {m, "$'"} -> post_match(m)
-      {{:match, _, idxs, _} = m, "$+"} -> group(m, length(idxs) - 1)
+      {{:match, _, idxs, _} = m, "$+"} -> group(m, idxs |> Enum.with_index() |> Enum.reduce(0, fn {{at, _}, i}, last -> if(at >= 0, do: i, else: last) end))
     end
   end
 
@@ -662,7 +743,18 @@ defmodule RuBEAM.Regexp do
   def md({:match, s, idxs, _}, "begin", [n], _, _), do: (case Enum.at(idxs, n) do {b, _} when b >= 0 -> char_index(s, b); _ -> nil end)
   def md({:match, s, idxs, _}, "end", [n], _, _), do: (case Enum.at(idxs, n) do {b, l} when b >= 0 -> char_index(s, b + l); _ -> nil end)
   def md(m, "values_at", ns, _, _), do: Enum.map(ns, &group(m, &1))
-  def md(m, "inspect", [], _, _), do: "#<MatchData #{Kernel.inspect(group(m, 0))}>"
+  def md({:match, _, idxs, named} = m, "inspect", [], _, env) do
+    # (which name is which group: by where they matched)
+    {groups, _} =
+      Enum.map_reduce(1..(length(idxs) - 1)//1, named, fn i, left ->
+        at = Enum.at(idxs, i)
+        name = Enum.find(left, &(elem(&1, 1) == at))
+        {" #{if name, do: elem(name, 0), else: i}:#{Interpreter.inspect_value(group(m, i), env)}", List.delete(left, name)}
+      end)
+
+    "#<MatchData #{Interpreter.inspect_value(group(m, 0), env)}#{groups}>"
+  end
+
   # anything else is an Object method (nil?, is_a?, …): see Builtins.call
   def md(_, _, _, _, _), do: :__not_md__
 end

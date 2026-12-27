@@ -26,7 +26,8 @@ defmodule RuBEAM.Loader do
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "copy_stream" => "io/copy_stream", "lazy" => "lazy", "to_set" => "set",
               "ObjectSpace" => "rubeam/object_space", "Warning" => "rubeam/warning", "Marshal" => "rubeam/marshal",
-              "caller_locations" => "rubeam/backtrace", "caller" => "rubeam/backtrace"}
+              "caller_locations" => "rubeam/backtrace", "caller" => "rubeam/backtrace",
+              "File.stat" => "file_stat"}
 
   def expand(ast, file, load_path \\ []) do
     Process.put(:rubeam_files, :persistent_term.get(:rubeam_files, %{}))
@@ -41,6 +42,7 @@ defmodule RuBEAM.Loader do
   defp do_expand(ast, file, load_path) do
     Process.put(:rubeam_load_path, load_path)
     Process.delete(:rubeam_app_root)
+    Process.put(:rubeam_main_classes, ast |> body() |> class_names())
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
@@ -223,8 +225,44 @@ defmodule RuBEAM.Loader do
 
   defp only_file(st, _), do: st
 
+  # A file required within a method, that uses what this statement defines as it
+  # loads, goes after it: ActiveJob::Serializers.make_shareable! requires
+  # active_job/arguments, whose load hook adds to the serializers
+  defp needs_first?(req, st, file, load_path) do
+    with {kind, name} <- required(req),
+         true <- name in method_requires(st, false),
+         path when is_binary(path) <- resolve(kind, name, file, load_path) do
+      uses = file_uses(path)
+
+      Enum.any?(defined_names(st, []), fn full ->
+        {c, prefix} = full |> String.split("::") |> List.pop_at(-1)
+        # (a definition's own name is there with no module around it)
+        Enum.any?(Map.get(uses, c, []), fn {p, lex} -> lex != "" and String.trim_leading(p || "", "::") == Enum.join(prefix, "::") end)
+      end)
+    else
+      _ -> false
+    end
+  end
+
+  defp method_requires(%{"type" => "def_node", "body" => b}, _), do: method_requires(b, true)
+
+  defp method_requires(%{} = n, within) do
+    own = if within, do: (case required(n) do {_, name} -> [name]; _ -> [] end), else: []
+    own ++ Enum.flat_map(Map.values(n), &method_requires(&1, within))
+  end
+
+  defp method_requires(l, within) when is_list(l), do: Enum.flat_map(l, &method_requires(&1, within))
+  defp method_requires(_, _), do: []
+
+  defp defined_names(%{"type" => t, "constant_path" => cp} = n, path) when t in ["class_node", "module_node"] do
+    path = path ++ [RuBEAM.Compiler.Namespaces.path_name(cp) || "?"]
+    [Enum.join(path, "::") | Enum.flat_map((n["body"] || %{})["body"] || [], &defined_names(&1, path))]
+  end
+
+  defp defined_names(_, _), do: []
+
   defp expand_one(st, file, load_path, seen) do
-      st = only_file(st, file)
+      st = st0 = only_file(st, file)
 
       case required(st) do
         nil ->
@@ -234,8 +272,10 @@ defmodule RuBEAM.Loader do
               {[st], seen}
 
             {st, reqs} ->
+              {later, reqs} = Enum.split_with(reqs, &needs_first?(&1, st0, file, load_path))
               {loaded, seen} = expand_stmts(reqs, file, load_path, seen)
-              {loaded ++ [st], seen}
+              {after_it, seen} = expand_stmts(later, file, load_path, seen)
+              {loaded ++ [st | after_it], seen}
           end
 
         {kind, name} ->
@@ -663,9 +703,19 @@ defmodule RuBEAM.Loader do
   # which can't be seen from here: `AddJob.perform_later` reads
   # ActiveJob::Arguments, which a line further down names. (Every one, not only
   # the first, which may come before the autoloads are declared: load_deps takes
-  # those declared above the statement, and not loaded yet)
+  # those declared above the statement, and not loaded yet.) One that runs a
+  # class of the program (`NotesController.action(:index).call(env)`) may need
+  # whatever library they name: ActionView, rendering
   defp main_uses(stmts) do
-    uses = for {:uses, u, j} <- statement_uses(stmts, 0), do: {u, j, own_statement?(Enum.at(stmts, j))}
+    # (those only its own file defines: not a reopened String, or `module Rails`)
+    all = class_names(stmts)
+    own = for {n, k} <- Process.get(:rubeam_main_classes, %{}), all[n] == k, into: MapSet.new(), do: n
+
+    uses =
+      for {:uses, u, j} <- statement_uses(stmts, 0), st = Enum.at(stmts, j) do
+        runs? = st["type"] not in ["class_node", "module_node", "def_node"] and Enum.any?(Map.keys(u), &(&1 in own))
+        {u, j, own_statement?(st) and if(runs?, do: :runs, else: true)}
+      end
 
     # (from the end: what the statements after this one name)
     {all, _} =
@@ -673,11 +723,14 @@ defmodule RuBEAM.Loader do
       |> Enum.reverse()
       |> Enum.map_reduce(%{}, fn
         {u, j, false}, later -> {{:uses, u, j}, later}
+        {u, j, :runs}, later -> {{:uses, merge_uses(u, later), j}, merge_uses(u, later)}
         {u, j, true}, later -> {{:uses, merge_uses(u, of_roots(later, roots(u))), j}, merge_uses(u, later)}
       end)
 
     Enum.reverse(all)
   end
+
+  defp class_names(stmts), do: for(%{"type" => t, "name" => n} when t in ["class_node", "module_node"] <- stmts, do: n) |> Enum.frequencies()
 
   defp merge_uses(a, b), do: Map.merge(a, b, fn _, x, y -> MapSet.union(x, y) end)
 
@@ -754,7 +807,9 @@ defmodule RuBEAM.Loader do
     with %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]} <- c["arguments"],
          %{} = blk <- c["block"] do
       key = {:rubeam_hook_consts, hook}
-      Process.put(key, Enum.uniq(load_time_consts(blk, [], lex) ++ Process.get(key, [])))
+      # (a hook within it may have run already, and its block runs at once too:
+      # Active Job's railtie names its serializers in :active_job's :action_controller)
+      Process.put(key, Enum.uniq(load_time_consts(blk, [], lex) ++ load_time_consts(ran_hooks(blk), [], lex) ++ Process.get(key, [])))
     end
 
     load_time_consts([c["receiver"], c["arguments"]], acc, lex)
@@ -793,6 +848,12 @@ defmodule RuBEAM.Loader do
   defp load_time_consts(%{} = node, acc, lex), do: Enum.reduce(node, acc, fn {_, v}, acc -> load_time_consts(v, acc, lex) end)
   defp load_time_consts(list, acc, lex) when is_list(list), do: Enum.reduce(list, acc, &load_time_consts(&1, &2, lex))
   defp load_time_consts(_, acc, _), do: acc
+
+  # the same code, its `on_load` blocks as if run there
+  defp ran_hooks(%{"type" => "call_node", "name" => "on_load"} = c), do: ran_hooks(%{c | "name" => "__ran"})
+  defp ran_hooks(%{} = n), do: Map.new(n, fn {k, v} -> {k, ran_hooks(v)} end)
+  defp ran_hooks(l) when is_list(l), do: Enum.map(l, &ran_hooks/1)
+  defp ran_hooks(x), do: x
 
   defp seen_key({:shim, _}, name), do: "shim:" <> name
   defp seen_key(path, _), do: path
@@ -849,7 +910,7 @@ defmodule RuBEAM.Loader do
       {:engine, dirs, _} ->
         rels = for {_, rel} <- dir_files(Enum.filter(dirs, &(Path.basename(elem(&1, 0)) == "helpers"))), String.ends_with?(rel, "_helper"), do: rel
         name = n["constant_path"] |> RuBEAM.Compiler.Namespaces.path_name() |> String.split("::") |> List.last()
-        named_helpers(n, name, rels)
+        n |> hooks_in_loops() |> named_helpers(name, rels)
 
       _ ->
         n
@@ -860,6 +921,10 @@ defmodule RuBEAM.Loader do
     do: %{n | "body" => %{b | "body" => Enum.map(stmts, &engine_helpers/1)}}
 
   defp engine_helpers(n), do: n
+
+  defp hooks_in_loops(%{"type" => "statements_node", "body" => stmts} = b), do: %{b | "body" => stmts |> Enum.flat_map(&RuBEAM.Lower.each_hook/1) |> Enum.map(&hooks_in_loops/1)}
+  defp hooks_in_loops(%{} = n), do: Map.new(n, fn {k, v} -> {k, hooks_in_loops(v)} end)
+  defp hooks_in_loops(n), do: n
 
   defp named_helpers(%{"type" => "call_node", "receiver" => nil, "name" => "helper", "arguments" => %{"arguments" => args} = as} = c, engine, rels) do
     args =
@@ -973,10 +1038,10 @@ defmodule RuBEAM.Loader do
       lib = Path.join(root, "lib")
       Process.put(:rubeam_app_root, root <> "/")
       {before, [init | rest]} = Enum.split(stmts, at)
-      {routes, seen} =
-        if Enum.any?(seen, &String.ends_with?(&1, "/action_controller/railtie.rb")),
-          do: expand_stmts([%{require_node("rubeam/app_routes") | "name" => "require"}], file, load_path, seen),
-          else: {[], seen}
+      shims = for {railtie, shim} <- [{"action_controller", "app_routes"}, {"action_mailer", "mailer_routes"}],
+                  Enum.any?(seen, &String.ends_with?(&1, "/#{railtie}/railtie.rb")), do: %{require_node("rubeam/" <> shim) | "name" => "require"}
+      shims = shims ++ if(Enum.any?(seen, &String.ends_with?(&1, "/action_cable/engine.rb")), do: cable_adapter(root), else: [])
+      {routes, seen} = expand_stmts(shims, file, load_path ++ [lib], seen)
 
       {startup, reopened, seen} = startup_files(engine_roots(before) ++ [root], root, load_path ++ [lib], seen)
       {loaded, seen} = files |> Enum.map(fn {dir, rel} -> require_node(Path.join(dir, rel <> ".rb")) end) |> expand_stmts(file, load_path ++ [lib], seen)
@@ -1254,11 +1319,57 @@ defmodule RuBEAM.Loader do
   #  module's last name => the last names of what it extends and includes}
   defp mentioned_consts(stmts, acc), do: mentions(stmts, "", acc)
 
+  # Action Cable requires the adapter config/cable.yml names as it's first used
+  defp cable_adapter(root) do
+    path = Path.join(root, "config/cable.yml")
+
+    with {:ok, yml} <- File.read(path),
+         Process.put(:rubeam_extra_sources, [path | Process.get(:rubeam_extra_sources) || []]),
+         sections = Regex.scan(~r/^(\w+):[ \t]*(?:&(\w+))?.*\n((?:[ \t]+.*\n?|[ \t]*#.*\n|\s*\n)*)/m, yml, capture: :all_but_first),
+         name when name not in [nil, "async", "inline", "test"] <- yml_adapter(sections, RuBEAM.Gemfile.env()) do
+      [%{require_node("action_cable/subscription_adapter/" <> name) | "name" => "require"}]
+    else
+      _ -> []
+    end
+  end
+
+  # (the environment's own, or that of the `<<: *default` it's made from)
+  defp yml_adapter(sections, name) do
+    case Enum.find(sections, fn [key, anchor | _] -> name in [key, "*" <> anchor] end) do
+      [_, _, body] ->
+        case Regex.run(~r/^\s+adapter:\s*["']?(\w+)/m, body) || Regex.run(~r/^\s+<<:\s*(\*\w+)/m, body) do
+          [_, "*" <> _ = ref] -> yml_adapter(sections, ref)
+          [_, adapter] -> adapter
+          nil -> nil
+        end
+
+      nil ->
+        nil
+    end
+  end
+
   defp mentions(%{"type" => t, "constant_path" => cp} = n, lex, acc) when t in ["class_node", "module_node"] do
     name = RuBEAM.Compiler.Namespaces.path_name(cp) || ""
     acc = mentions(cp, lex, acc)
     acc = if n["superclass"], do: n["superclass"] |> mentions(lex, acc) |> ancestor(name, n["superclass"]), else: acc
     mentions(n["body"], if(lex == "", do: name, else: lex <> "::" <> name), acc)
+  end
+
+  # `has_many :variant_records, class_name: "ActiveStorage::VariantRecord"`
+  defp mentions(%{"type" => "assoc_node", "key" => %{"type" => "symbol_node", "unescaped" => "class_name"}, "value" => %{"type" => "string_node", "unescaped" => s}}, lex, acc)
+       when is_binary(s) do
+    if String.match?(s, ~r/\A(::)?[A-Z]\w*(::[A-Z]\w*)*\z/) do
+      s
+      |> String.trim_leading("::")
+      |> String.split("::")
+      |> Enum.reduce(nil, fn
+        c, nil -> %{"type" => "constant_read_node", "name" => c}
+        c, p -> %{"type" => "constant_path_node", "name" => c, "parent" => p}
+      end)
+      |> mentions(lex, acc)
+    else
+      acc
+    end
   end
 
   defp mentions(%{"type" => "constant_path_node", "name" => c, "parent" => p}, lex, {names, anc}) when is_map(p) do
@@ -1280,6 +1391,28 @@ defmodule RuBEAM.Loader do
       else: n |> Map.delete("type") |> mentions(lex, acc)
   end
 
+  # `get "/blobs/:id" => "active_storage/blobs/redirect#show"` (an engine's
+  # routes) names ActiveStorage::Blobs::RedirectController, and within
+  # `scope module: "action_mailbox/ingresses" do … end` it's one of that module's
+  defp mentions(%{"type" => "string_node", "unescaped" => s}, _lex, acc) when is_binary(s), do: route_mention(s, "", acc)
+
+  defp mentions(%{"type" => "call_node", "receiver" => nil, "name" => "scope", "arguments" => %{"arguments" => [_ | _] = args}, "block" => %{"type" => "block_node"} = blk} = n, lex, acc) do
+    module =
+      Enum.find_value(args, "", fn
+        %{"type" => "keyword_hash_node", "elements" => els} ->
+          Enum.find_value(els, fn
+            %{"key" => %{"unescaped" => "module"}, "value" => %{"unescaped" => m}} when is_binary(m) -> m <> "/"
+            _ -> nil
+          end)
+
+        _ ->
+          nil
+      end)
+
+    acc = if module == "", do: acc, else: blk |> strings([]) |> Enum.reduce(acc, &route_mention(&1, module, &2))
+    n |> Map.delete("type") |> mentions(lex, acc)
+  end
+
   defp mentions(%{"type" => "call_node", "name" => i, "arguments" => %{"arguments" => args}} = n, lex, acc) when i in ["include", "extend", "prepend"] do
     acc = Enum.reduce(args, acc, &ancestor(&2, lex, &1))
     n |> Map.delete("name") |> Map.delete("type") |> mentions(lex, acc)
@@ -1288,6 +1421,24 @@ defmodule RuBEAM.Loader do
   defp mentions(%{} = node, lex, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> mentions(v, lex, acc) end)
   defp mentions(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &mentions(&1, lex, &2))
   defp mentions(_, _, acc), do: acc
+
+  # (Rails' own are required by its patch: shims/patches/rails/application/finisher.after.rb)
+  defp route_mention("rails/" <> _, "", acc), do: acc
+
+  defp route_mention(s, module, {names, anc} = acc) do
+    if :binary.match(s, "#") != :nomatch and String.match?(s, ~r{\A[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*#[a-z_0-9]+[?!]?\z}) do
+      [path, _] = String.split(module <> s, "#")
+      {mods, [c]} = path |> String.split("/") |> Enum.map(&camelize(&1, %{})) |> Enum.split(-1)
+      {mention(names, c <> "Controller", {if(mods != [], do: Enum.join(mods, "::")), ""}), anc}
+    else
+      acc
+    end
+  end
+
+  defp strings(%{"type" => "string_node", "unescaped" => s}, acc) when is_binary(s), do: [s | acc]
+  defp strings(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> strings(v, acc) end)
+  defp strings(l, acc) when is_list(l), do: Enum.reduce(l, acc, &strings/2)
+  defp strings(_, acc), do: acc
 
   defp mention(names, c, how), do: Map.update(names, c, MapSet.new([how]), &MapSet.put(&1, how))
 
@@ -1740,7 +1891,7 @@ defmodule RuBEAM.Loader do
     end
   end
 
-  defp static_defined_test(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: false
+  defp static_defined_test(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: true
   defp static_defined_test(%{"type" => "call_node", "name" => "!", "receiver" => %{} = p, "arguments" => nil}) do
     v = static_defined_test(p)
     if v != nil, do: not v
@@ -1859,6 +2010,12 @@ defmodule RuBEAM.Loader do
   # (File.mtime is a Time)
   defp mentioned_names(%{"type" => "call_node", "receiver" => %{}, "name" => "mtime"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "Time"))
+
+  defp mentioned_names(%{"type" => "call_node", "receiver" => %{"name" => "File"}, "name" => n} = node, acc) when n in ["stat", "lstat"],
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "File.stat"))
+
+  defp mentioned_names(%{"type" => "constant_path_node", "parent" => %{"name" => "File"}, "name" => "Stat"} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "File.stat"))
 
   defp mentioned_names(%{"type" => "call_node", "name" => "each_caller_location"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "caller_locations"))

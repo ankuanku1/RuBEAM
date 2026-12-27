@@ -168,14 +168,115 @@ module URI
     def self.default_port = 443
   end
 
+  # mailto:joe@example.com?subject=Hi (as the uri gem's)
+  class MailTo < Generic
+    DEFAULT_PORT = nil
+    COMPONENT = [:scheme, :to, :headers].freeze
+    HEADER_REGEXP = /\A(?<hfield>(?:%\h\h|[!$'-.0-;@-Z_a-z~])*=(?:%\h\h|[!$'-.0-;@-Z_a-z~])*)(?:&\g<hfield>)*\z/
+    # https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address
+    EMAIL_REGEXP = /\A[a-zA-Z0-9.!\#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\z/
+
+    attr_reader :to, :headers
+
+    def self.build(args)
+      parts = Util.make_components_hash(self, args)
+      to = parts[:to].is_a?(Array) ? parts[:to].join(",") : parts[:to].to_s
+      headers = parts[:headers]
+      query =
+        case headers
+        when nil then ""
+        when Array then headers.map { |x| x.is_a?(Array) ? "#{x[0]}=#{x[1..].join}" : x.to_s }.join("&")
+        when Hash then headers.map { |h, v| "#{h}=#{v}" }.join("&")
+        else headers.to_s
+        end
+      super(scheme: parts[:scheme], opaque: query.empty? ? to : "#{to}?#{query}")
+    end
+
+    def initialize(*arg)
+      super(*arg)
+      @to = nil
+      @headers = []
+      @opaque = "?#{@query}" if @query && !@opaque
+      raise InvalidComponentError, "missing opaque part for mailto URL" unless @opaque
+      to, header = @opaque.split("?", 2)
+      unless /\A(?:[^@,;]+@[^@,;]+(?:\z|[,;]))*\z/.match?(to.to_s)
+        raise InvalidComponentError, "unrecognised opaque part for mailtoURL: #{@opaque}"
+      end
+
+      if arg[10]
+        check_to(to)
+        check_headers(header)
+      end
+      @to = to
+      @headers = header_list(header)
+    end
+
+    def to=(v)
+      check_to(v)
+      @to = v
+    end
+
+    def headers=(v)
+      check_headers(v)
+      @headers = header_list(v)
+    end
+
+    def to_s
+      s = "#{@scheme}:#{@to}"
+      s += "?" + @headers.map { |x| x.join("=") }.join("&") unless @headers.empty?
+      s += "##{@fragment}" if @fragment
+      s
+    end
+
+    def to_mailtext
+      to = URI.decode_www_form_component(@to)
+      head = ""
+      body = ""
+      @headers.each do |name, value|
+        value = URI.decode_www_form_component(value)
+        case name
+        when "body" then body = value
+        when "to" then to += ", #{value}"
+        else head += "#{URI.decode_www_form_component(name).capitalize}: #{value}\n"
+        end
+      end
+      "To: #{to}\n#{head}\n#{body}\n"
+    end
+    alias to_rfc822text to_mailtext
+
+    private
+      def header_list(v) = v ? v.split("&").map { |x| x.split("=", 2) } : []
+
+      def check_to(v)
+        v.to_s.split(/[,;]/).each do |addr|
+          unless /\A(?:%\h\h|[!$&-.0-;=@-Z_a-z~])*\z/.match?(addr)
+            raise InvalidComponentError, "an address in 'to' is invalid as URI #{addr.dump}"
+          end
+          addr = URI.decode_uri_component(addr)
+          unless EMAIL_REGEXP.match?(addr)
+            raise InvalidComponentError, "an address in 'to' is invalid as uri-escaped addr-spec #{addr.dump}"
+          end
+        end
+      end
+
+      def check_headers(v)
+        return if v.nil? || v.empty? || HEADER_REGEXP.match?(v)
+        raise InvalidComponentError, "bad component(expected opaque component): #{v}"
+      end
+  end
+
   module Util
-    # {component => value}, from a Hash or from values in the order of the class's components
+    # {component => value}, from a Hash or from values in the order of the class's components (all but the scheme)
     def self.make_components_hash(klass, args)
       parts = {}
       if args.is_a?(Hash)
         klass.component.each { |c| parts[c] = args.key?(c) ? args[c] : args[c.to_s] }
       else
-        klass.component.each_with_index { |c, i| parts[c] = args[i] }
+        names = klass.component[1..]
+        unless args.is_a?(Array) && args.size == names.size
+          raise ArgumentError, "expected Array of or Hash of components of #{klass} (#{names.join(', ')})"
+        end
+        names.each_with_index { |c, i| parts[c] = args[i] }
       end
       parts[:scheme] = klass.name.split("::").last.downcase
       parts
@@ -188,7 +289,7 @@ module URI
     @schemes = @schemes.merge(scheme.to_s.upcase => klass)
   end
 
-  def self.scheme_list = { "HTTP" => HTTP, "HTTPS" => HTTPS, "WS" => WS, "WSS" => WSS }.merge(@schemes)
+  def self.scheme_list = { "HTTP" => HTTP, "HTTPS" => HTTPS, "WS" => WS, "WSS" => WSS, "MAILTO" => MailTo }.merge(@schemes)
 
   def self.__remove_dots(path)
     out = []
@@ -217,6 +318,7 @@ module URI
             when "https" then HTTPS
             when "ws" then WS
             when "wss" then WSS
+            when "mailto" then MailTo
             else Generic
             end
     # `sqlite3::memory:?pool=5`: a scheme and no "/" after it is opaque, the

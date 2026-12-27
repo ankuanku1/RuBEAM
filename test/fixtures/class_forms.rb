@@ -46,3 +46,22 @@ class Q
 end
 q = Q.new
 p q.instance_variable_defined?(:@a), q.instance_variable_defined?("@b")
+
+# a hook that ends by setting something on the class
+module Defaults
+  NAMES = %w[a b].freeze
+  LIMIT = 3
+
+  def self.included(base)
+    base.names = NAMES.dup
+    base.limit = LIMIT
+  end
+end
+
+class WithDefaults
+  class << self
+    attr_accessor :names, :limit
+  end
+  include Defaults
+end
+p WithDefaults.names, WithDefaults.limit

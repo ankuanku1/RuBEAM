@@ -11,7 +11,44 @@ defmodule RuBEAM.Native.Files do
   @trunc 1024
   @excl 2048
 
+  @doc """
+  File.open's mode and permissions, given in order or by name
+  (`File.open(p, "w", 0o600)`, `mode: "w", perm: 0o600`)
+  """
+  def open_args(args) do
+    {opts, args} = Enum.split_with(args, &match?({:hash, _}, &1))
+    opts = for {:hash, p} <- opts, {{:sym, k}, v} <- p, into: %{}, do: {k, v}
+    {Enum.at(args, 0) || opts["mode"] || "r", Enum.at(args, 1) || opts["perm"]}
+  end
+
   @doc "An Erlang file device for File.open (binary; Ruby mode string, or File::WRONLY & co.)"
+  def open_device(path, mode, perm) do
+    path = path_arg(path)
+    made = perm != nil and not File.exists?(path)
+
+    # (made with its permissions before anything is written to it)
+    if made and creates?(mode) do
+      make!(path, perm)
+      open_device(path, if(is_integer(mode), do: Bitwise.band(mode, Bitwise.bnot(@excl)), else: mode))
+    else
+      open_device(path, mode)
+    end
+  end
+
+  defp creates?(mode) when is_integer(mode), do: Bitwise.band(mode, @creat) != 0
+  defp creates?(mode), do: String.starts_with?(mode, ["w", "a"])
+
+  # an empty file with these permissions, less the umask's. (Erlang can't ask
+  # what that is: it's what is missing from 0666 in a file just made. One that
+  # hides reading hides running it too)
+  defp make!(path, perm) do
+    import Bitwise
+    write!(path, "")
+    hidden = band(0o666, bnot(stat!(path).mode))
+    hidden = bor(hidden, bsr(band(hidden, 0o444), 2))
+    done(:file.change_mode(path, band(perm, bnot(hidden))), path)
+  end
+
   def open_device(path, mode) when is_integer(mode) do
     import Bitwise
     has = &(band(mode, &1) != 0)
@@ -83,13 +120,65 @@ defmodule RuBEAM.Native.Files do
       end)
   end
 
-  defp watch(t) do
-    receive do
-      {:watch, dev} -> Process.monitor(dev)
-      {:DOWN, _, _, dev, _} -> :ets.delete(t, dev)
-    end
+  # locks: file => {:ex | :sh, the devices that have it}; waiting: those asking, in order
+  defp watch(t, locks \\ %{}, waiting \\ []) do
+    {locks, waiting} =
+      receive do
+        {:watch, dev} ->
+          Process.monitor(dev)
+          {locks, waiting}
 
-    watch(t)
+        {:DOWN, _, _, dev, _} ->
+          :ets.delete(t, dev)
+          {unlock(locks, dev), Enum.reject(waiting, fn {_, d, _, _} -> d == dev end)}
+
+        {:flock, from, dev, :un, _, _} ->
+          answer(from, 0)
+          {unlock(locks, dev), waiting}
+
+        {:flock, from, dev, kind, file, wait?} ->
+          case lock(unlock(locks, dev), dev, kind, file) do
+            nil when wait? -> {unlock(locks, dev), waiting ++ [{from, dev, kind, file}]}
+            nil -> (answer(from, false); {locks, waiting})
+            new -> (answer(from, 0); {new, waiting})
+          end
+      end
+
+    {locks, waiting} =
+      Enum.reduce(waiting, {locks, []}, fn {from, dev, kind, file} = w, {locks, left} ->
+        case lock(locks, dev, kind, file) do
+          nil -> {locks, left ++ [w]}
+          new -> (answer(from, 0); {new, left})
+        end
+      end)
+
+    watch(t, locks, waiting)
+  end
+
+  defp answer({pid, ref}, a), do: send(pid, {ref, a})
+  defp unlock(locks, dev), do: for({f, {k, ds}} <- locks, ds = List.delete(ds, dev), ds != [], into: %{}, do: {f, {k, ds}})
+
+  defp lock(locks, dev, kind, file) do
+    case locks do
+      %{^file => {:sh, ds}} when kind == :sh -> %{locks | file => {:sh, [dev | ds]}}
+      %{^file => _} -> nil
+      _ -> Map.put(locks, file, {kind, [dev]})
+    end
+  end
+
+  @doc """
+  File#flock: 0, or false for LOCK_NB and a file another has. The locks are this
+  program's own (Erlang has no flock): its threads and requests keep out of each
+  other's way, but another program doesn't see them.
+  """
+  def flock(dev, how) do
+    import Bitwise
+    path = device_path(dev) || RubyError.raise!("IOError", "closed stream")
+    st = stat!(path)
+    kind = cond do band(how, 8) != 0 -> :un; band(how, 2) != 0 -> :ex; band(how, 1) != 0 -> :sh; true -> raise_errno(:einval, path) end
+    ref = make_ref()
+    send(:persistent_term.get({__MODULE__, :owner}), {:flock, {self(), ref}, dev, kind, {st.major_device, st.inode}, band(how, 4) == 0})
+    receive do: ({^ref, a} -> a)
   end
 
   @doc "Bytes to a device as they are (IO.write would turn UTF-8 into Latin-1)"
@@ -107,6 +196,19 @@ defmodule RuBEAM.Native.Files do
 
   @doc "File.x / Dir.x: paths may be Pathnames or String subclasses, as Ruby's to_path / to_str take them"
   def call(c, name, args), do: file_call(c, name, Enum.map(args, &path_arg/1))
+
+  @doc "File.stat and File.lstat's answers, for File::Stat (shims/file_stat.rb)"
+  def stat(path, link?) do
+    p = path_arg(path)
+
+    case info(p, if(link?, do: :link, else: :file)) do
+      {:ok, {:file_info, size, type, _, atime, mtime, ctime, mode, links, _, _, inode, uid, gid}} ->
+        [size, Atom.to_string(type), mode, mtime, atime, ctime, uid, gid, inode, links]
+
+      {:error, e} ->
+        raise_errno(e, "rb_file_s_#{if link?, do: "l"}stat - #{p}")
+    end
+  end
 
   defp path_arg(%RuBEAM.Obj{ivars: %{"@path": p}}) when is_binary(p), do: p
   defp path_arg(%RuBEAM.Obj{ivars: %{__value__: p}}) when is_binary(p), do: p
@@ -135,7 +237,38 @@ defmodule RuBEAM.Native.Files do
   defp file_call("File", n, [p]) when n in ["zero?", "empty?"], do: match?({:ok, {:file_info, 0, _, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
   defp file_call("File", n, [p | _]) when n in ["read", "binread"], do: read!(p)
   defp file_call("File", "readlines", [p | _]), do: p |> read!() |> lines()
-  defp file_call("File", n, [p, data | _]) when n in ["write", "binwrite"], do: (write!(p, data); byte_size(data))
+  defp file_call("File", n, [p, data]) when n in ["write", "binwrite"] do
+    data = if is_binary(data), do: data, else: Kernel.to_string(data)
+    write!(p, data)
+    byte_size(data)
+  end
+
+  # (at a place in the file, which keeps the rest; or `mode:`, `perm:`)
+  defp file_call("File", n, [p, data | rest]) when n in ["write", "binwrite"] do
+    {opts, at} = Enum.split_with(rest, &match?({:hash, _}, &1))
+    {mode, perm} = open_args(opts)
+    given = Enum.any?(opts, fn {:hash, o} -> List.keymember?(o, {:sym, "mode"}, 0) end)
+
+    dev =
+      case at do
+        [i] when is_integer(i) -> open_device(p, Bitwise.bor(1, @creat), perm)
+        _ -> open_device(p, if(given, do: mode, else: "w"), perm)
+      end
+
+    try do
+      with [i] when is_integer(i) <- at, do: :file.position(dev, i)
+      device_write(dev, data)
+    after
+      File.close(dev)
+    end
+
+    byte_size(data)
+  end
+
+  defp file_call("File", "chmod", [mode | paths]) do
+    for p <- paths, do: done(:file.change_mode(p, mode), "apply2files - #{p}")
+    length(paths)
+  end
   defp file_call("File", "delete", paths), do: (Enum.each(paths, &File.rm!/1); length(paths))
   defp file_call("File", "unlink", paths), do: call("File", "delete", paths)
   defp file_call("File", "rename", [a, b]), do: done(:file.rename(a, b), "rb_file_s_rename - (#{a}, #{b})")

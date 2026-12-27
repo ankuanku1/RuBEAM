@@ -30,7 +30,10 @@ module ActionController
       set_response!(response)
       process(name)
       request.commit_flash
-      request.commit_csrf_token if request.has_header?("action_controller.csrf_token") && request.session.enabled?
+      request.commit_csrf_token if request.has_header?("action_controller.csrf_token") && (!(session = request.session).respond_to?(:enabled?) || session.enabled?)
+      if left = request.get_header("rubeam.left_env")
+        left.env = request.env
+      end
       to_a
     end
   end

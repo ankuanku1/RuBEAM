@@ -17,6 +17,43 @@ class Mutex
   def owned? = @locked
 end
 
+# The locks of an object that every thread does share (Compiler.SharedObjects):
+# one thread at a time (RuBEAM.Native.Lock; one that dies lets go).
+require "rubeam/holder"
+
+module RuBEAM
+  class SharedMutex < ::Mutex
+    def initialize = @key = __native__(:Lock, :key)
+
+    def lock
+      raise ThreadError, "deadlock; recursive locking" if owned?
+      __native__(:Lock, :acquire, @key)
+      self
+    end
+
+    def try_lock = owned? ? false : __native__(:Lock, :acquire, @key, 0)
+
+    def unlock
+      raise ThreadError, "Attempt to unlock a mutex which is not locked" unless locked?
+      raise ThreadError, "Attempt to unlock a mutex which is locked by another thread/fiber" unless owned?
+      __native__(:Lock, :release, @key)
+      self
+    end
+
+    def synchronize
+      lock
+      begin
+        yield
+      ensure
+        __native__(:Lock, :release, @key)
+      end
+    end
+
+    def locked? = __native__(:Lock, :locked?, @key)
+    def owned? = __native__(:Lock, :owned?, @key)
+  end
+end
+
 class ConditionVariable
   def wait(_mutex, _timeout = nil) = self
   def signal = self

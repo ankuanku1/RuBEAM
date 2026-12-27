@@ -203,6 +203,8 @@ defmodule RuBEAM.Builtins do
   defp k("at_exit", [], blk, _) when blk != nil, do: {:ok, RuBEAM.AtExit.add(blk)}
   defp k("exit", args, _, _), do: throw({:rubeam_exit, List.first(args) || 0})
 
+  defp k(f, [%Obj{ivars: %{__value__: s}} | rest], blk, env) when f in ["Integer", "Float", "Rational"] and is_binary(s), do: k(f, [s | rest], blk, env)
+
   defp k("Integer", [s], _, _) when is_binary(s) do
     case Integer.parse(String.trim(s)) do
       {n, ""} -> {:ok, n}
@@ -259,6 +261,20 @@ defmodule RuBEAM.Builtins do
   end
 
   defp k("String", [v], _, env), do: {:ok, str(v, env)}
+  # (an object's to_ary, or its to_a: a relation's records)
+  defp k("Array", [%Obj{ivars: iv} = v], _, env) when not is_map_key(iv, :__value__) do
+    found =
+      Enum.find_value(["to_ary", "to_a"], fn m ->
+        with true <- I.call(v, "respond_to?", [{:sym, m}], nil, nil, env) == true, l when l != nil <- I.call(v, m, [], nil, nil, env) do
+          if is_list(l), do: {:ok, l}, else: err("TypeError", "can't convert #{Values.shown_class(v.class)} to Array (#{Values.shown_class(v.class)}##{m} gives #{Values.shown_class(Values.class_of(l))})")
+        else
+          _ -> nil
+        end
+      end)
+
+    found || {:ok, Values.to_list(v)}
+  end
+
   defp k("Array", [v], _, _), do: {:ok, Values.to_list(v)}
 
   # (Rails' `load` of an initializer, the routes, an environment: compiled in,
@@ -469,6 +485,7 @@ defmodule RuBEAM.Builtins do
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["path", "to_path"], do: RuBEAM.Native.Files.device_path(dev)
   defp io(_io, dev, "size", [], _, _) when is_pid(dev), do: File.stat!(RuBEAM.Native.Files.device_path(dev)).size
   defp io(_io, dev, "close", [], _, _) when is_pid(dev), do: (File.close(dev); nil)
+  defp io(_io, dev, "flock", [how], _, _) when is_pid(dev), do: RuBEAM.Native.Files.flock(dev, how)
   defp io(_io, dev, "closed?", [], _, _) when is_pid(dev), do: not Process.alive?(dev)
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["inspect", "to_s"], do: "#<File:#{inspect(dev)}>"
 
@@ -561,6 +578,8 @@ defmodule RuBEAM.Builtins do
   def new_builtin("Array", [n, v], nil, _) when is_integer(n), do: List.duplicate(v, n)
 
   def new_builtin("Array", [a], _, _) when is_list(a), do: a
+  # (an instance of a class that extends Array: UserAgent::Browsers::Chrome.new(agents))
+  def new_builtin("Array", [%Obj{ivars: %{__value__: a}}], _, _) when is_list(a), do: a
   def new_builtin("Array", [n], blk, env) when is_integer(n),
     do: Enum.map(Values.to_list({:range, 0, n, true}), &yield1(blk, &1, env))
 
@@ -700,7 +719,7 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  def mutate(s, :prepend, _, xs, _, _) when is_binary(s), do: (n = Enum.join(xs) <> s; {n, n})
+  def mutate(s, :prepend, _, xs, _, _) when is_binary(s), do: (n = Enum.join(RuBEAM.CoreArgs.plain(xs)) <> s; {n, n})
 
   def mutate(a, :"[]=", _, [i, v], _, _) when is_list(a) and is_integer(i), do: {v, set_at(a, i, v)}
   def mutate(a, :pop, _, [], _, _) when is_list(a), do: {List.last(a), Enum.drop(a, -1)}
@@ -1355,6 +1374,11 @@ defmodule RuBEAM.Builtins do
 
   def call(_self, :throw, _, [tag | rest], _blk, _env), do: throw({:rubeam_throw, tag, List.first(rest)})
 
+  def call({:class, "Regexp"}, name__m, name, [_ | _] = args, blk, env) do
+    args = with [l] when is_list(l) <- args, do: [RuBEAM.CoreArgs.plain(l)]
+    klass("Regexp", name__m, name, RuBEAM.CoreArgs.plain(args), blk, env)
+  end
+
   def call({:class, c}, name__m, name, args, blk, env), do: klass(c, name__m, name, args, blk, env)
   def call({:io, dev} = io, _name__m, name, args, blk, env), do: io(io, dev, name, args, blk, env)
   def call({:nan}, name__m, name, args, blk, env), do: nan(name__m, name, args, blk, env)
@@ -1904,8 +1928,8 @@ defmodule RuBEAM.Builtins do
   # File.open/new: an Erlang file device (a process holding the position), so
   # reads and seeks don't change the Ruby value. With a block it's closed after.
   defp klass("File", n__m, n, [path | rest], blk, env) when n__m in [:open, :new] do
-    mode = case rest do [m | _] when is_binary(m) or is_integer(m) -> m; _ -> "r" end
-    dev = RuBEAM.Native.Files.open_device(path, mode)
+    {mode, perm} = RuBEAM.Native.Files.open_args(rest)
+    dev = RuBEAM.Native.Files.open_device(path, mode, perm)
 
     if blk != nil and n == "open" do
       try do
@@ -2236,6 +2260,15 @@ defmodule RuBEAM.Builtins do
        do: RuBEAM.Regexp.str(s, n, args, blk, env)
 
   defp string(s, :"=~", _, [nil], _, _), do: (_ = s; nil)
+
+  # an object that stands for a String (a MIME type) says whether it's this one
+  defp string(s, :"==", _, [%Obj{ivars: ivars} = o], _, env) do
+    case ivars do
+      %{__value__: v} when is_binary(v) -> s == v
+      _ -> I.responds?(o, "to_str", env) and t?(I.call(o, "==", [s], nil, nil, env))
+    end
+  end
+
   defp string(s, :"+", _, [o], _, _) when is_binary(o), do: s <> o
   # (a String subclass's instance, SafeBuffer: its string; the result is a String)
   defp string(s, :"+", _, [%Obj{ivars: %{__value__: o}}], _, _) when is_binary(o), do: s <> o
@@ -2285,6 +2318,13 @@ defmodule RuBEAM.Builtins do
   defp string(s, :upcase, _, [], _, _), do: String.upcase(s)
   defp string(s, :downcase, _, [], _, _), do: String.downcase(s)
   defp string(s, :capitalize, _, [], _, _), do: String.capitalize(s)
+  defp string(s, :downcase, _, [{:sym, "fold"}], _, _), do: :string.casefold(s)
+  defp string(s, :downcase, _, [{:sym, "ascii"}], _, _), do: String.downcase(s, :ascii)
+  defp string(s, :upcase, _, [{:sym, "ascii"}], _, _), do: String.upcase(s, :ascii)
+  defp string(s, :capitalize, _, [{:sym, "ascii"}], _, _), do: String.capitalize(s, :ascii)
+  defp string(_, n__m, _, [{:sym, "fold"}], _, _) when n__m in [:upcase, :capitalize, :swapcase], do: err("ArgumentError", "option :fold only allowed for downcasing")
+  defp string(_, n__m, _, [{:sym, o}], _, _) when n__m in [:downcase, :upcase, :capitalize, :swapcase] and o not in ["ascii", "turkic", "lithuanian"],
+    do: err("ArgumentError", "invalid option")
   # (characters are codepoints, as in Ruby, not Elixir's graphemes; whitespace
   # is ASCII and NUL: RuBEAM.Str)
   defp string(s, :reverse, _, [], _, _), do: RuBEAM.Str.reverse(s)
@@ -2346,6 +2386,20 @@ defmodule RuBEAM.Builtins do
     Enum.each(string(s, :lines, "lines", args, nil, env), &yield1(blk, &1, env))
     s
   end
+
+  defp string(s, :each_line, n, [sep], blk, env) when is_binary(sep) and sep != "", do: string(s, :each_line, n, [sep, {:hash, []}], blk, env)
+
+  defp string(s, :each_line, _, [sep, {:hash, kw}], blk, env) when is_binary(sep) and sep != "" do
+    {last, ended} = s |> :binary.split(sep, [:global]) |> List.pop_at(-1)
+    chomp? = t?(elem(Values.h_find(kw, {:sym, "chomp"}) || {nil, nil}, 1))
+    lines = Enum.map(ended, &if(chomp?, do: &1, else: &1 <> sep)) ++ if(last == "", do: [], else: [last])
+    if blk, do: (Enum.each(lines, &yield1(blk, &1, env)); s), else: lines
+  end
+
+  # (a String is a pattern here, for scan the text itself)
+  defp string(s, n__m, n, [o | rest], blk, env) when n__m in [:match, :match?] and is_binary(o), do: call(s, n__m, n, [RuBEAM.Regexp.new(o) | rest], blk, env)
+  defp string(s, :scan, n, [o], blk, env) when is_binary(o), do: call(s, :scan, n, [RuBEAM.Regexp.new(Regex.escape(o))], blk, env)
+
   # (nil and " " split on runs of ASCII whitespace, as Ruby does: not on
   # U+3000 or a no-break space, which String.split/1 took for whitespace too)
   defp string(s, :split, _, [], _, _), do: awk_split(s, 0)
@@ -2407,10 +2461,10 @@ defmodule RuBEAM.Builtins do
   end
 
   defp string(s, :between?, _, [lo, hi], _, env), do: I.compare(s, lo, env) >= 0 and I.compare(s, hi, env) <= 0
-  defp string(s, :start_with?, _, os, _, _), do: String.starts_with?(s, os)
+  defp string(s, :start_with?, _, os, _, _), do: String.starts_with?(s, RuBEAM.CoreArgs.plain(os))
   defp string(s, :delete_prefix, _, [p], _, _), do: (if String.starts_with?(s, p), do: binary_part(s, byte_size(p), byte_size(s) - byte_size(p)), else: s)
   defp string(s, :delete_suffix, _, [p], _, _), do: (if String.ends_with?(s, p), do: binary_part(s, 0, byte_size(s) - byte_size(p)), else: s)
-  defp string(s, :end_with?, _, os, _, _), do: String.ends_with?(s, os)
+  defp string(s, :end_with?, _, os, _, _), do: String.ends_with?(s, RuBEAM.CoreArgs.plain(os))
   defp string(s, :empty?, _, [], _, _), do: s == ""
 
   defp string(s, :index, _, [o], _, _) do
@@ -2594,6 +2648,7 @@ defmodule RuBEAM.Builtins do
   end
 
   defp string(s, :casecmp?, _, [o], _, _) when is_binary(o), do: String.downcase(s) == String.downcase(o)
+  defp string(s, n__m, n, [%Obj{ivars: %{__value__: o}}], blk, env) when n__m in [:casecmp, :casecmp?] and is_binary(o), do: string(s, n__m, n, [o], blk, env)
   defp string(_s, n__m, _n, [_], _, _) when n__m in [:casecmp, :casecmp?], do: nil
 
   # inspect, with non-ASCII characters as \uXXXX
@@ -3009,7 +3064,7 @@ defmodule RuBEAM.Builtins do
 
   # pack: codepoints (U) and bytes (C/c); the inverse of String#unpack
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["U*", "U"], do: for(c <- a, into: "", do: <<c::utf8>>)
-  defp arr(a, :pack, _, [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: RuBEAM.Pack.pack(a, fmt)
+  defp arr(a, :pack, _, [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: a |> RuBEAM.CoreArgs.plain() |> RuBEAM.Pack.pack(fmt)
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["C*", "c*", "C", "c"], do: for(c <- a, into: "", do: <<c::8>>)
   defp arr(a, :"&", _, [b], _, _), do: (inb = uniq_set(b); a |> Enum.filter(&uniq_in?(inb, &1)) |> uniq_list())
   defp arr(a, :"|", _, [b], _, _), do: uniq_list(a ++ b)
@@ -3369,6 +3424,9 @@ defmodule RuBEAM.Builtins do
     if rest == [] or v == nil, do: v, else: I.call(v, "dig", rest, nil, nil, env)
   end
 
+  defp hsh({:hash, p}, n__m, _n, [%Obj{ivars: %{__value__: s}} = k], _, _) when n__m in [:key?, :has_key?, :include?, :member?] and is_binary(s),
+    do: Values.h_key?(p, k) or Values.h_key?(p, s)
+
   defp hsh({:hash, p}, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?], do: Values.h_key?(p, k)
   defp hsh({:hash, p}, n__m, _n, [v], _, env) when n__m in [:value?, :has_value?], do: Enum.any?(p, fn {_, x} -> same?(x, v, env) end)
   defp hsh({:hash, p}, :"<=", _, [{:hash, q}], _, _), do: within?(p, q)
@@ -3460,7 +3518,7 @@ defmodule RuBEAM.Builtins do
     do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> I.call_block(blk, [[k, v]], env) end))}
 
   defp hsh({:hash, p}, :invert, _, [], _, _), do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> [v, k] end))}
-  defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, Enum.filter(p, fn {k, _} -> Equal.member?(k, ks) end)}
+  defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, for(k <- Enum.uniq(ks), pair <- [Values.h_find(p, k)], pair != nil, do: pair)}
   defp hsh({:hash, p}, :except, _, ks, _, _), do: {:hash, Enum.reject(p, fn {k, _} -> Equal.member?(k, ks) end)}
   defp hsh({:hash, p}, :compact, _, [], _, _), do: {:hash, Enum.reject(p, fn {_, v} -> v == nil end)}
   defp hsh({:hash, _} = h, :"==", _, [{:hash, _} = o], _, env), do: Equal.same?(h, o, env)
@@ -3704,9 +3762,6 @@ defmodule RuBEAM.Builtins do
         else: err("ArgumentError", "unknown attribute '#{k}' for #{o.class}")
     end)
   end
-
-  defp obj(%Obj{ivars: iv}, :to_h, _, [], _, _),
-    do: {:hash, Enum.map(iv, fn {k, v} -> {{:sym, String.trim_leading(Atom.to_string(k), "@")}, v} end)}
 
   defp obj(%Obj{ivars: iv}, :instance_variables, _, [], _, _), do: iv |> RuBEAM.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
   # (a name with no atom was never set: asking makes none)

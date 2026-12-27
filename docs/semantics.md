@@ -36,7 +36,7 @@ The full rules: values, mutation, strings and regexps. The README has the short 
 | `@@class_vars`, `@x` in a module body  | class-level state of their lexical owner, shared by every process like class ivars (see [ActiveSupport](rails.md#activesupport-and-compile-time-lowering)) |
 | `status, headers, body = response = app.call(env)` | `response` reads as `[status, headers, body]` afterwards, so `headers[k] = v` shows in it (the one aliasing idiom rewritten) |
 | `Proc#binding`, `eval`, `instance_variable_set` | don't exist (they would need a reified environment)   |
-| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` exist; with nothing else shared there's nothing to lock, so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
+| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` exist; with nothing else shared there's nothing to lock (but see [Objects shared by threads](#objects-shared-by-threads)), so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
 | `attr_reader` + `initialize`           | `attr_reader` alone gives a Data-style constructor             |
 
 Locals can still be rebound in their own scope, so `while` loops with `i += 1` work.
@@ -62,6 +62,11 @@ object. Escaping blocks (lambdas, procs) hold a copy of `self` and can't mutate 
 In `User.first.post.touch`, where `touch` changes the post, the post goes back through `User.first`.
 What the chain starts with is evaluated once and kept for that (`Compiler.hold_receiver`). It's read
 again only when the call's own block or arguments change the variable it starts from.
+
+An element read by index, `first` or `last` is part of such a chain: `@parts[i].body << s` and `rows.last.cells << c`
+change the element in its array or hash (`test/fixtures/element_readers_write_back.rb`). The key must be a variable, a
+literal or a plain call on one. What `first` gives of a class or a relation (`User.first.post.touch`) is a row, which
+nothing keeps, so the change stays in the row.
 
 Arguments run before the call takes its receiver, when they change it: in `via(name)`, with `def name = @name ||= …`,
 `via` sees the `@name` just set, and `s + s.slice!(0)` adds to what's left of `s` (`test/fixtures/arg_order.rb`).
@@ -152,7 +157,7 @@ Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
   is UTF-8 by itself (`/x/u`, `/é/`, `/\u00e9/`) raises there in CRuby. Here it does too, except where
   a simple pattern is matched without PCRE (`/é/`, `/[é]+/`): that looks for the bytes of `é`
 - `$~`, `$1…`, `` $` ``, `$'` are frame-local as in Ruby: a compiled method that can match saves and
-  restores its caller's last match; methods without regexps pay nothing. Nor does a method that never
+  restores its caller's last match, and one that asks for the match has none until it matches; methods without regexps pay nothing. Nor does a method that never
   asks for the match (ZRuby's idea) and only tests literals: `s =~ /x/`, `!~`, `===`, `match` and
   `when /x/` then make no match data (`Compiler.quiet_match`; `if s =~ /json; (\w+)/` 686 -> 428 ns,
   what `match?` takes, a `case` of two regexps 1,049 -> 730 ns). `=~`, `===` and `match` of String and
@@ -176,3 +181,34 @@ where it must decode) goes to PCRE. Times per `match?`, PCRE in brackets:
 matches random patterns against PCRE at every offset. Not yet: groups and alternation, which most
 `gsub`/`scan` rule tables have; and finding the regexp costs ≈40 ns (`persistent_term` keyed by
 its source, which is hashed on every call).
+
+## Objects shared by threads
+
+```ruby
+class PageCache
+  def self.instance = INSTANCE
+
+  def initialize
+    @mutex = Mutex.new
+    @pages = {}
+  end
+
+  def write(key, page) = @mutex.synchronize { @pages[key] ||= page }
+
+  INSTANCE = new
+end
+```
+
+An object a constant holds, of a class whose `initialize` makes a `Mutex` or a `Monitor`, is one object for the whole
+program, as in Ruby: every thread and every request reads and changes the same one, and the class's locks do lock. No
+other object is: the lock is how a Ruby class says that threads share it (`Compiler.SharedObjects`).
+
+Its instance variables are rows of an ETS table (`RuBEAM.Holder`). Each is a value: reading one copies it to the
+process that asks, except strings longer than 64 bytes, which are shared, so a cache of pages is cheap to read and one
+of many small entries costs by its size. Without the lock, two threads that both do `@count += 1` can lose one, also as
+in Ruby.
+
+A page cache with 100 pages takes 28 µs to read one and 0.2 ms to add one; with 1,000 entries, 0.4 and 3 ms (load
+average 6). For many entries, `include RuBEAM::Shared` in the class (its objects are shared wherever they're kept) and
+use a `RuBEAM::SharedHash`, which has a row for each key: `ActiveSupport::Cache::MemoryStore` does (a patch), and reads
+in 16 µs and writes in 24 whatever its size.

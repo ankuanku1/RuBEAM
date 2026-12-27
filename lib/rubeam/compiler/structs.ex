@@ -322,7 +322,7 @@ defmodule RuBEAM.Compiler.Structs do
       {"to_a", "  def to_a = [#{ivars}]"},
       {"deconstruct", "  def deconstruct = to_a"},
       {"values", "  def values = to_a"},
-      {"to_h", "  def to_h = {#{to_h}}"},
+      {"to_h", "  def to_h(&block) = block ? {#{to_h}}.to_h(&block) : {#{to_h}}"},
       {"members", "  def members = [#{syms}]"},
       {"size", "  def size = #{length(fields)}"},
       {"length", "  def length = #{length(fields)}"},

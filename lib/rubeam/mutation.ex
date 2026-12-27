@@ -454,7 +454,7 @@ defmodule RuBEAM.Mutation do
       (name in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1))) or
       # `errors.add(x)`, `@a.list << x`: written back through the reader
       ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
-         reader_root(r) in [:self] ++ [:ivar] and not fresh_value?(r) and not computed_reader?(r))
+         element_root(r) in [:self, :ivar] and not fresh_value?(r) and not computed_reader?(r))
   end
 
   # `to_a` in `to_a.any?`, called on self where self's classes are known
@@ -501,7 +501,7 @@ defmodule RuBEAM.Mutation do
       (name in @sends and Enum.any?(args_of(c), &match?(%{"type" => "local_variable_read_node", "name" => ^p}, &1))) or
       # `record.errors.add(x)`: written back through the reader into p
       ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
-         reader_root(r) == {:local, p} and not fresh_value?(r))
+         element_root(r) == {:local, p} and not fresh_value?(r))
   end
 
   @doc """
@@ -517,10 +517,16 @@ defmodule RuBEAM.Mutation do
   def reader_root(%{"type" => t}) when t in ["constant_read_node", "constant_path_node"], do: :const
 
   def reader_root(%{"type" => "call_node", "name" => r, "arguments" => nil, "block" => nil} = c) do
-    if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*\z/, r), do: reader_root(c["receiver"])
+    if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*\z/, r), do: element_root(c["receiver"])
   end
 
   def reader_root(_), do: nil
+
+  # `@parts[i].body << s`: the reader of an element, which goes back with []=
+  defp element_root(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{} = r, "arguments" => %{"arguments" => [key]}}),
+    do: if(plain_key?(key), do: element_root(r))
+
+  defp element_root(r), do: reader_root(r)
 
   @doc """
   a key that's evaluated again to store an element back: a variable, a literal,
@@ -638,11 +644,14 @@ defmodule RuBEAM.Mutation do
   # methods whose result is a new value no one else holds
   @fresh ~w(keys values to_a entries map collect flat_map select filter reject sort sort_by min_by max_by uniq compact
             flatten reverse dup clone split chars bytes lines codepoints grapheme_clusters + - * & | zip each_slice
-            each_cons group_by partition take drop take_while drop_while first last sample shuffle rotate
+            each_cons group_by partition take drop take_while drop_while sample shuffle rotate
             transform_values transform_keys slice except merge invert to_s to_str inspect join downcase upcase
             capitalize swapcase strip lstrip rstrip gsub sub tr squeeze chomp chop center ljust rjust format sprintf)
 
   @doc "Does the expression produce a fresh value (a call returning a new array/hash/string)?"
+  # (`rows.first << x` changes the element, `rows.first(2) << x` a new array;
+  # `part.sub`, with no arguments, is no String#sub)
+  def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => args}) when r != nil and n in ~w(first last sub gsub tr slice except merge), do: args != nil
   def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r}) when r != nil, do: n in @fresh
   def fresh_value?(%{"type" => "parentheses_node", "body" => %{"body" => [e]}}), do: fresh_value?(e)
   def fresh_value?(_), do: false

@@ -71,15 +71,28 @@ route. It boots through railties' initializers. What railties needs that a scrip
 - **An engine's helpers** (`helper Turbo::Engine.helpers`): the modules of its `app/helpers` are named when
   compiling, and every view has them. `module ::X … end` in an initializer is defined before it runs
   (`test/rails/railtie_engine_helpers.rb`).
+- **An engine's controllers** are loaded when a route names them (`"active_storage/blobs/redirect#show"`, also in
+  `scope module: …`). Development's `/rails/info` pages aren't.
 - **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
   something are reopenings of the class that runs them, placed after its definition (`Lower`).
   Cookies, flash and the permissions policy reach `ActionDispatch::Request` so. A hook in an `initializer` or
   `config.after_initialize` counts, as do `X.send :include, Y` when X runs the hook, `if defined?(X)` around it, and
   `X.send(:public, :y)` in the application's own initializers (`test/rails/railtie_paths.rb`, `railtie_startup.rb`).
+- **Mixins given as the app starts** are compiled in: `X.include M` in a hook X runs (or a hook within it), and
+  `X.singleton_class.prepend(M)` in `config.to_prepare`. Active Job's `enqueue_after_transaction_commit` is given so.
+- **A setting given a short name** (`options = app.config.action_text; options.editor = :x`) in an initializer, a hook or
+  `configure` is changed itself: the compiler reads the name as the setting (`Lower.config_names`), also in an
+  initializer that stands under an `if`. Elsewhere it's a copy, as any value is.
+- **`isolate_namespace`** gives an engine's module its `table_name_prefix` and the rest, and `main_app` or a mounted
+  engine's name answers in controllers and views (`railtie_responses.rb`).
+- **Classes only a string names** are loaded: `class_name: "ActiveStorage::VariantRecord"`, and the Action Cable
+  adapter `config/cable.yml` has for the environment the program is compiled in.
 - **Objects Rails shares are holders**: an application's `paths`, the collector `respond_to` and `mail` give their
   block, a mailer, as controllers and views are (`views_mime_types.rb`, `mailer_basics.rb`).
 - **Action Mailer** builds, renders and delivers mail. A delivery method of your own (`add_delivery_method :x`) needs
   `class_attribute :x_settings` in `ActionMailer::Base`.
+  With its railtie, mailers and their views have the application's `_url` helpers and not the `_path` ones
+  (`shims/rubeam/mailer_routes.rb`), and `.text.erb` templates aren't escaped (`railtie_mailer.rb`).
 - **Callbacks run inside their target** (`shims/patches/active_support/callbacks.after.rb`):
   master runs each through a lambda given the target, which here would change a copy. Symbol
   callbacks are `send`s on self, blocks `instance_exec`s, callback objects get self. Each chain's
@@ -186,6 +199,9 @@ the connection given back last is the next one out, so as many are open as reque
 take turns (see `performance.md`). `Thread` is a BEAM process (`test/rails/ar_pool.rb` runs several against one
 pool). Not supported: async queries, `pin_connection!`; a `Queue` is a value, so pushes from another
 thread aren't seen.
+
+**`enum`** works as in Rails (`ar_enum.rb`): predicates, `failed!`, scopes, prefixes, validation and
+conflicts. Its methods are made as the program starts (`shims/patches/active_record/enum.after.rb`).
 
 **Objects with identity.** A few Rails objects (a connection, a request, a route set) are shared by
 everyone who holds them. `include RuBEAM::Holder` keeps such an object's state in the process
@@ -330,7 +346,8 @@ translation follows Erubi as Rails sets it up, so pages are byte for byte what C
 Output is iodata, as in Phoenix. Template text and `<%= %>` values go straight to the output
 buffer through natives, and the buffer's content is a nested list that is joined once.
 `ActionView::OutputBuffer` is one object however many copies refer to it (`RuBEAM::Holder`), so
-`capture`, `content_for` and `with_output_buffer` swap and restore it as in Rails. Views are
+`capture`, `content_for` and `with_output_buffer` swap and restore it as in Rails. What `content_for` gives is in one
+holder (`shims/patches/action_view/flows.after.rb`), shared by the page, its partials and the layout. Views are
 holders too: an `@title` set in a template is seen by the layout.
 
 Rails compiles a template once per set of local names. Here there's one method: a bare name the
@@ -341,6 +358,15 @@ Rails' default `helper :all` would have them on every controller. Each `helper_m
 view method that calls the controller, and so do the flash types (`alert`, `notice`, those of
 `add_flash_types`). A controller's layout is found by a method reading
 `layout`, its conditions and the implied name, instead of one generated per class.
+
+What Rails' own concerns and gems' lend the views in an `included` block is there too: a form's and
+`csrf_meta_tags`' authenticity token, `content_security_policy_nonce` (`test/rails/view_controller_helpers.rb`).
+A form's builder is a holder, so a `file_field` in it makes the form multipart.
+
+The policy headers are written by middlewares, from what the controller put in its request: its policy, its nonce,
+and itself, for procs that ask it. `env` is a value, so a middleware that reads something after the call puts an
+`ActionDispatch::LeftEnv` there before it, and the controller leaves its own `env` in that. The policies are holders,
+and `RequestId` gives the app the `env` with the id (`test/rails/railtie_responses.rb`).
 
 The flash is a holder (`shims/patches/action_dispatch/middleware/flash.after.rb`), so what a
 controller puts in it is what the view and the session see (`test/rails/flash_types.rb`). Methods
@@ -387,6 +413,8 @@ by one. Each has a script in `test/rails/` that prints what CRuby does:
   back, replacing, purging and signed ids. Untested: variants, previews, direct uploads and the
   other services.
 - **Action Text** (`action_text_fragments`): fragments. The rich text model is untested.
+- **Propshaft** (`shims/patches/propshaft/railtie.after.rb`): the application's `Assembly` and its load path are
+  holders, published once the settings are complete, with the manifest read or the files listed.
 - **Action Cable** (`cable_basics`, `test/cable/run.sh`): connections and channels over WebSockets:
   streams, actions, rejections, `periodically`, `remote_connections`, `ActionCable.server.restart`. What
   clients hear is compared with what they hear from Puma. Each WebSocket is a BEAM process

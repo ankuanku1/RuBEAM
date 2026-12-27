@@ -27,6 +27,12 @@ defmodule RuBEAM.Native.Lock do
     end
   end
 
+  @doc "A key no other lock has"
+  def key, do: {:mutex, make_ref()}
+
+  def owned?(key), do: Process.get({__MODULE__, key}, 0) > 0
+  def locked?(key), do: owned?(key) or (:ets.whereis(@table) != :undefined and held?(key))
+
   def acquire(key), do: (true = acquire(key, :infinity); nil)
 
   @doc "Whether it got the lock within that many milliseconds."

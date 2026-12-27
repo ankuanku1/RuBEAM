@@ -1,0 +1,30 @@
+{"checked" => "checked", "disabled" => "disabled", "value" => "", "x-y" => "", "data-a" => ""}
+"checked"
+""
+""
+<input checked disabled value="" x-y data-a=""><video controls src="a"></video><script>al<b>(1)</script><style>a{}</style><b>t</b>
+Nokogiri::XML::CDATA
+false
+true
+4
+"#cdata-section"
+Nokogiri::XML::CDATA
+false
+true
+"#cdata-section"
+Nokogiri::XML::Text
+true
+false
+"text"
+false
+false
+true
+false
+true
+<input checked hidden="" a="b">
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN" "http://www.w3.org/TR/REC-html40/loose.dtd">
+<html><body><input checked hidden=""></body></html>
+1
+["al<b>(1)", "a{}", "t"]
+1
+0

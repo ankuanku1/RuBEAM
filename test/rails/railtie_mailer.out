@@ -1,0 +1,17 @@
+["app@example.test"]
+"https://example.test/notes"
+["text/plain", "text/html"]
+Fresh & new: https://other.test/notes/3
+<p><a href="https://example.test/notes/3">Fresh &amp; new</a> https://example.test/notes</p>
+<p>false true https://example.test/notes?page=2</p>
+NoMethodError
+undefined method 'note_path'
+200
+nil
+<a href="/notes">all</a> /notes true
+302
+"http://example.org/notes"
+
+["From a request"]
+:test
+"app@example.test"

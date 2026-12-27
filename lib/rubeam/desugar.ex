@@ -27,8 +27,20 @@ defmodule RuBEAM.Desugar do
   # what may have `x.y = v` as its value (see setter_value)
   @holds_setter ~w(call_node or_node and_node parentheses_node if_node unless_node)
 
+  # `(lookup_context).formats = v` (what `delegate :formats=` is written as): the
+  # receiver without its parentheses, so that the change goes back to it
+  def run(%{"type" => "call_node", "receiver" => %{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => rt} = r]}}} = n)
+      when rt in ["call_node", "local_variable_read_node", "instance_variable_read_node", "self_node", "constant_read_node", "constant_path_node"],
+      do: run(%{n | "receiver" => r})
+
   # `__method__` and `__callee__`: the method's name (an alias's copy gets its
   # own `__callee__`, see Namespaces.aliases)
+  # (nobody reads what a hook returns, and Lower reads a hook's statements as
+  # they were written: `klass.x = v` at its end must stay one)
+  def run(%{"type" => "def_node", "name" => n, "receiver" => %{"type" => "self_node"}} = d)
+      when not is_map_key(d, "__named") and n in ~w(included extended inherited prepended append_features extend_object),
+      do: run(d |> Map.put("__named", true) |> Map.update!("body", &own_name(&1, n)))
+
   def run(%{"type" => "def_node", "name" => n} = d) when not is_map_key(d, "__named"),
     do: run(d |> Map.put("__named", true) |> Map.update!("body", &(&1 |> own_name(n) |> setter_tail())))
 
@@ -132,6 +144,21 @@ defmodule RuBEAM.Desugar do
     body = body || %{"type" => "statements_node", "body" => [], "line" => l}
     run(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node", "line" => l}, "body" => body, "line" => l})
   end
+
+  # `mod.singleton_class.instance_eval do define_method(:x) { … } end` (Rails'
+  # isolate_namespace): a class and its singleton class are the same value here,
+  # so the methods defined name whose they are
+  def run(%{"type" => "call_node", "name" => ce, "arguments" => nil,
+            "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => %{"type" => t} = on, "arguments" => nil} = sc,
+            "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{} = body} = b} = n)
+      when ce in ["class_eval", "class_exec", "instance_eval"] and t in ["local_variable_read_node", "constant_read_node", "constant_path_node", "instance_variable_read_node"],
+      do: %{n | "receiver" => run(sc), "block" => %{b | "body" => run(singleton_defs(body, on))}}
+
+  # `mod.singleton_class.class_eval "def x …"`: code for mod's own methods
+  def run(%{"type" => "call_node", "name" => ce, "block" => nil, "arguments" => %{"arguments" => [_ | _]},
+            "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => %{} = on, "arguments" => nil}} = n)
+      when ce in ["class_eval", "module_eval"],
+      do: run(singleton_code(n, on))
 
   # `singleton_class.attr_accessor :a`, `singleton_class.delegate …`: the same in
   # `class << self`
@@ -252,7 +279,7 @@ defmodule RuBEAM.Desugar do
       when recv != nil do
     if pn["optionals"] in [nil, []] and pn["rest"] == nil and pn["posts"] in [nil, []] do
       l = n["line"]
-      acc_read = %{"type" => "local_variable_read_node", "name" => acc, "line" => l}
+      acc_read = memo_parts(blk["body"], acc, %{"type" => "local_variable_read_node", "name" => acc, "line" => l}, l)
       body = next_with(blk["body"], acc_read)
       body_stmts = case body do
         nil -> []
@@ -611,7 +638,8 @@ defmodule RuBEAM.Desugar do
 
   # `x.singleton_class.define_method(:m) { … }`: a class and its singleton
   # class are the same value here
-  def run(%{"type" => "call_node", "name" => "define_method", "receiver" => %{"type" => "call_node", "name" => "singleton_class", "arguments" => nil, "block" => nil} = sc} = c) do
+  def run(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "arguments" => nil, "block" => nil} = sc} = c)
+      when m in ["define_method", "redefine_method"] do
     run(%{c | "name" => "define_singleton_method", "receiver" => sc["receiver"] || %{"type" => "self_node", "line" => c["line"]}})
   end
 
@@ -672,6 +700,25 @@ defmodule RuBEAM.Desugar do
   # `class << self` holding only defs and attr_* (`Class.new(Base) { class << self;
   # attr_accessor :name; end }`): `def self.…` methods
   # (spliced into the enclosing statements)
+  # (`mod.class_eval "class << self;" + code + "\nend"`)
+  defp singleton_code(%{"arguments" => %{"arguments" => [code | at]} = args, "line" => l} = n, on) do
+    str = &%{"type" => "string_node", "unescaped" => &1, "line" => l}
+    plus = &%{"type" => "call_node", "name" => "+", "receiver" => &1, "arguments" => %{"type" => "arguments_node", "arguments" => [&2], "line" => l}, "block" => nil, "line" => l}
+    %{n | "name" => "class_eval", "receiver" => on, "arguments" => %{args | "arguments" => ["class << self;" |> str.() |> plus.(code) |> plus.(str.("\nend")) | at]}}
+  end
+
+  defp singleton_defs(%{"type" => t} = n, _) when t in ["class_node", "module_node", "singleton_class_node", "def_node"], do: n
+
+  defp singleton_defs(%{"type" => "call_node", "receiver" => nil, "name" => m} = n, on) when m in ["define_method", "redefine_method"],
+    do: %{n | "name" => "define_singleton_method", "receiver" => on}
+
+  defp singleton_defs(%{"type" => "call_node", "receiver" => nil, "name" => m, "block" => nil, "arguments" => %{"arguments" => [_ | _]}} = n, on) when m in ["class_eval", "module_eval"],
+    do: singleton_code(n, on)
+
+  defp singleton_defs(%{} = n, on), do: Map.new(n, fn {k, v} -> {k, singleton_defs(v, on)} end)
+  defp singleton_defs(l, on) when is_list(l), do: Enum.map(l, &singleton_defs(&1, on))
+  defp singleton_defs(x, _), do: x
+
   defp splice_sclass(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}} = n) do
     case simple_sclass_defs(n) do
       nil -> [n]
@@ -957,7 +1004,33 @@ defmodule RuBEAM.Desugar do
   defp alias_reads(list, r, ts) when is_list(list), do: Enum.map(list, &alias_reads(&1, r, ts))
   defp alias_reads(other, _r, _ts), do: other
 
+  # `each_with_object([{}, []]) { |x, (hash, keys)| … }`: the memo, put together again
+  # from its parts (the parser made it a parameter of its own, split first in the block)
+  defp memo_parts(%{"body" => stmts}, acc, read, l) do
+    targets = fn lefts -> Enum.all?(lefts, &(&1["type"] == "local_variable_target_node")) end
+
+    Enum.find_value(Enum.take(stmts, 2), read, fn
+      %{"type" => "multi_write_node", "lefts" => lefts, "rest" => nil, "rights" => [], "value" => %{"name" => ^acc}} ->
+        if targets.(lefts) do
+          call = fn r, name, n -> %{"type" => "call_node", "name" => name, "receiver" => r, "block" => nil, "line" => l,
+                                    "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [n]}} end
+          parts = %{"type" => "array_node", "line" => l, "elements" => Enum.map(lefts, &%{"type" => "local_variable_read_node", "name" => &1["name"], "line" => l})}
+          call.(parts, "+", call.(read, "drop", %{"type" => "integer_node", "value" => length(lefts), "line" => l}))
+        end
+
+      _ -> nil
+    end)
+  end
+
+  defp memo_parts(_, _, read, _), do: read
+
   # `next` belonging to this block (not to a nested block or loop) -> `next acc`
+  # (`next acc << x`: done, for what it does to acc)
+  defp next_with(%{"type" => "next_node", "arguments" => %{"arguments" => [%{"type" => "call_node", "line" => l} = v]}} = n, acc) do
+    stmts = [next_with(v, acc), next_with(%{n | "arguments" => nil}, acc)]
+    %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}}
+  end
+
   defp next_with(%{"type" => "next_node"} = n, acc),
     do: %{n | "arguments" => %{"type" => "arguments_node", "line" => n["line"], "arguments" => [acc]}} |> Map.put_new("line", acc["line"])
 
