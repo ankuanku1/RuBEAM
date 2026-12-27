@@ -78,12 +78,11 @@ defmodule RuBEAM.SQLiteReadsTest do
   end
 
   test "a connection many processes use at once", %{a: a} do
-    short = prepare(a, "select v from t where id = 7")
-    long = prepare(a, @long)
-
+    # (a statement each: on a busy machine a read may stop between two rows, and
+    # another process stepping the same statement would get the rest)
     results =
       1..100
-      |> Task.async_stream(fn i -> if rem(i, 20) == 0, do: read(a, long), else: read(a, short) end, max_concurrency: 20, timeout: 60_000)
+      |> Task.async_stream(fn i -> read(a, prepare(a, if(rem(i, 20) == 0, do: @long, else: "select v from t where id = 7"))) end, max_concurrency: 20, timeout: 60_000)
       |> Enum.frequencies()
 
     assert results == %{{:ok, {:done, [["v7"]]}} => 95, {:ok, {:done, [[100_000]]}} => 5}

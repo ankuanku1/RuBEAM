@@ -167,6 +167,8 @@ defmodule RuBEAM.Native.SharedMap do
     end
   end
 
+  defp walk(%Obj{ivars: %{__holder__: {:shared, _}}}, seen), do: seen
+
   defp walk(%Obj{ivars: %{__holder__: id} = iv}, seen) do
     if is_map_key(seen, id), do: seen, else: walk(RuBEAM.Holder.state(iv), Map.put(seen, id, true))
   end
@@ -189,6 +191,23 @@ defmodule RuBEAM.Native.SharedMap do
 
   defp order, do: :erlang.unique_integer([:monotonic])
   defp table, do: :persistent_term.get(__MODULE__)
+
+  @doc "A named table for every process, which outlives the one that asks for it"
+  def start_table(name) do
+    :global.trans({name, self()}, fn ->
+      if :ets.whereis(name) == :undefined do
+        me = self()
+
+        spawn(fn ->
+          :ets.new(name, [:named_table, :ordered_set, :public, read_concurrency: true, write_concurrency: true])
+          send(me, {name, :ready})
+          Process.sleep(:infinity)
+        end)
+
+        receive do: ({^name, :ready} -> :ok)
+      end
+    end)
+  end
 
   defp start do
     :global.trans({__MODULE__, self()}, fn ->

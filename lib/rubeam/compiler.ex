@@ -108,7 +108,7 @@ defmodule RuBEAM.Compiler do
   @doc "Returns `{main_module, quoted, diagnostics}`. Raises Unsupported for constructs it can't compile yet."
   def compile!(ast, file \\ "nofile", main \\ nil, keep? \\ false) do
     main = main || Module.concat([RuBEAM.Prog, "P#{System.unique_integer([:positive])}"])
-    stmts = RuBEAM.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
+    stmts = RuBEAM.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() |> RuBEAM.Compiler.SharedObjects.run() end)
     {classes, top} = collect(stmts, main)
 
     # attribute readers compiled from the schema cache (RuBEAM.SchemaReaders):
@@ -119,7 +119,7 @@ defmodule RuBEAM.Compiler do
           {stmts, classes, top}
 
         src ->
-          stmts = Namespaces.flatten(body_list(ast["statements"]) ++ body_list(RuBEAM.Parser.parse_string!(src, "(schema cache)")["statements"])) |> self_mutators()
+          stmts = Namespaces.flatten(body_list(ast["statements"]) ++ body_list(RuBEAM.Parser.parse_string!(src, "(schema cache)")["statements"])) |> self_mutators() |> RuBEAM.Compiler.SharedObjects.run()
           {classes, top} = collect(stmts, main)
           {stmts, classes, top}
       end
@@ -532,6 +532,10 @@ defmodule RuBEAM.Compiler do
 
   # a class/module body's constant: its value is computed with self = the
   # class (`X = @list` reads the module's @list, `BASE = new`)
+  # (see Compiler.SharedObjects)
+  defp const_init(%{"__shared" => c} = val, lex, ctx),
+    do: quote(do: RuBEAM.Holder.sharing(unquote(c), fn -> unquote(const_init(Map.delete(val, "__shared"), lex, ctx)) end))
+
   defp const_init(val, [owner | _] = lex, ctx) when is_map_key(ctx.classes, owner) do
     {q, _} = c(val, %{ctx | lex: lex, kind: :class, class: owner, module: ctx.classes[owner].mod, method: nil})
     quote(do: (fn rb_self -> _ = rb_self; unquote(q) end).({:class, unquote(owner)}))
@@ -1525,7 +1529,7 @@ defmodule RuBEAM.Compiler do
     new_obj =
       cond do
         base -> quote(do: RT.value_obj(%RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__}, unquote(base)))
-        RuBEAM.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new()})
+        RuBEAM.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new_of(unquote(info.name))})
         true -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__})
       end
 

@@ -113,8 +113,9 @@ ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveR
 more native shims.
 
 An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy:
-`Store.instance.write(:a, 1)` changes the copy, and **nothing says so**, while `Store::INSTANCE.write(:a, 1)` changes
-the constant. Make such a class a holder (`include RuBEAM::Holder`), or keep its state in class-level variables.
+what's changed in it that way is lost, silently. One whose `initialize` makes a `Mutex` or a `Monitor` is shared
+instead ([semantics.md](semantics.md), "Objects shared by threads"): give such a class a lock, which it needs in
+Ruby too. An object with a lock that isn't made in a constant (`@instance ||= new`) is still a copy.
 
 Array's `-` and `|` don't see that an instance of a String subclass (a `SafeBuffer`) equals the plain String.
 `send(name)` with a name known only at run time doesn't find a method defined at the top level of the main file

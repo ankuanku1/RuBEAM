@@ -36,7 +36,7 @@ The full rules: values, mutation, strings and regexps. The README has the short 
 | `@@class_vars`, `@x` in a module body  | class-level state of their lexical owner, shared by every process like class ivars (see [ActiveSupport](rails.md#activesupport-and-compile-time-lowering)) |
 | `status, headers, body = response = app.call(env)` | `response` reads as `[status, headers, body]` afterwards, so `headers[k] = v` shows in it (the one aliasing idiom rewritten) |
 | `Proc#binding`, `eval`, `instance_variable_set` | don't exist (they would need a reified environment)   |
-| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` exist; with nothing else shared there's nothing to lock, so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
+| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` exist; with nothing else shared there's nothing to lock (but see [Objects shared by threads](#objects-shared-by-threads)), so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
 | `attr_reader` + `initialize`           | `attr_reader` alone gives a Data-style constructor             |
 
 Locals can still be rebound in their own scope, so `while` loops with `i += 1` work.
@@ -181,3 +181,29 @@ where it must decode) goes to PCRE. Times per `match?`, PCRE in brackets:
 matches random patterns against PCRE at every offset. Not yet: groups and alternation, which most
 `gsub`/`scan` rule tables have; and finding the regexp costs ≈40 ns (`persistent_term` keyed by
 its source, which is hashed on every call).
+
+## Objects shared by threads
+
+```ruby
+class PageCache
+  def self.instance = INSTANCE
+
+  def initialize
+    @mutex = Mutex.new
+    @pages = {}
+  end
+
+  def write(key, page) = @mutex.synchronize { @pages[key] ||= page }
+
+  INSTANCE = new
+end
+```
+
+An object a constant holds, of a class whose `initialize` makes a `Mutex` or a `Monitor`, is one object for the whole
+program, as in Ruby: every thread and every request reads and changes the same one, and the class's locks do lock. No
+other object is: the lock is how a Ruby class says that threads share it (`Compiler.SharedObjects`).
+
+Its instance variables are rows of an ETS table (`RuBEAM.Holder`). Each is a value: reading one copies it to the
+process that asks, except strings longer than 64 bytes, which are shared, so a cache of pages is cheap to read and one
+of many small entries costs by its size. Without the lock, two threads that both do `@count += 1` can lose one, also as
+in Ruby.

@@ -18,6 +18,7 @@ defmodule RuBEAM.Holder do
   (`mode/1`); in the others nothing changes.
   """
   alias RuBEAM.Obj
+  @shared RuBEAM.Holder.Shared
 
   @doc "The ivars map of a new holder-backed object."
   def new(ivars \\ %{}) do
@@ -25,6 +26,47 @@ defmodule RuBEAM.Holder do
     PD.put({:rubeam_holder, id}, ivars)
     %{__holder__: id}
   end
+
+  # --- an object every process shares --------------------------------------
+  # (Compiler.SharedObjects: one a constant holds, with a lock of its own.) Its
+  # id is `{:shared, ref}` and its instance variables are rows of a table:
+  # `{{ref, name}, value}`. Reading one copies it out, but for strings longer
+  # than 64 bytes, which processes share.
+
+  @doc "The object `make` creates of that class (its first) is every process's"
+  def sharing(class, make) do
+    PD.put(:rubeam_sharing, class)
+    make.()
+  after
+    PD.delete(:rubeam_sharing)
+  end
+
+  @doc "new/0, for a class whose objects may be shared"
+  def new_of(class) do
+    if PD.get(:rubeam_sharing) == class do
+      PD.delete(:rubeam_sharing)
+      RuBEAM.Native.SharedMap.start_table(@shared)
+      %{__holder__: {:shared, make_ref()}}
+    else
+      new()
+    end
+  end
+
+  # what another process is to read: maps and holders of this one with it
+  defp share_out(v) when is_binary(v) or is_number(v) or is_atom(v), do: v
+
+  defp share_out(v) do
+    RuBEAM.Native.SharedMap.share(v)
+
+    for {id, _} <- collect(v, %{}), st = PD.get({:rubeam_holder, id}), st != nil do
+      :persistent_term.put({:rubeam_holder, id}, st)
+      PD.delete({:rubeam_holder, id})
+    end
+
+    v
+  end
+
+  defp shared_row(ref, key, v), do: {{ref, key}, share_out(v)}
 
   def state(%{__holder__: id}), do: state_of(id)
   def state(ivars), do: ivars
@@ -44,6 +86,13 @@ defmodule RuBEAM.Holder do
 
   def miss(_, _), do: nil
 
+  defp shared_miss({:shared, ref}, key) do
+    case :ets.lookup(@shared, {ref, key}) do
+      [{_, v}] -> v
+      [] -> nil
+    end
+  end
+
   # (state published for every process, Holder.publish: this one has no copy)
   defp shared_miss(id, key) do
     case :persistent_term.get({:rubeam_holder, id}, %{}) do
@@ -52,10 +101,14 @@ defmodule RuBEAM.Holder do
     end
   end
 
+  def get(%{__holder__: {:shared, _} = id}, key), do: shared_miss(id, key)
   def get(ivars, key), do: Map.get(state(ivars), key)
+  def key?(%{__holder__: {:shared, ref}}, key), do: :ets.member(@shared, {ref, key})
   def key?(ivars, key), do: is_map_key(state(ivars), key)
 
   # (most writes put back what was there: a call that may have changed the ivar)
+  def put(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, key, v), do: (:ets.insert(@shared, shared_row(ref, key, v)); o)
+
   def put(%Obj{ivars: %{__holder__: id}} = o, key, v) do
     case state_of(id) do
       %{^key => ^v} -> o
@@ -71,12 +124,20 @@ defmodule RuBEAM.Holder do
   end
 
   @doc "put/3 of several ivars ([{key, value}], later ones win): one write"
+  # (all at once: no other process sees some of them set)
+  def put_many(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, kvs) do
+    :ets.insert(@shared, Map.values(Map.new(kvs, fn {k, v} -> {k, shared_row(ref, k, v)} end)))
+    o
+  end
+
   def put_many(%Obj{ivars: %{__holder__: id}} = o, kvs) do
     PD.put({:rubeam_holder, id}, :maps.merge(state_of(id), :maps.from_list(kvs)))
     o
   end
 
   def put_many(%Obj{ivars: iv} = o, kvs), do: %{o | ivars: :maps.merge(iv, :maps.from_list(kvs))}
+
+  def drop(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, key), do: (:ets.delete(@shared, {ref, key}); o)
 
   def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
     k = {:rubeam_holder, id}
@@ -85,6 +146,11 @@ defmodule RuBEAM.Holder do
   end
 
   def drop(%Obj{ivars: iv} = o, key), do: %{o | ivars: Map.delete(iv, key)}
+
+  def merge(%{__holder__: {:shared, ref}} = iv, new) do
+    :ets.insert(@shared, Enum.map(new, fn {k, v} -> shared_row(ref, k, v) end))
+    iv
+  end
 
   def merge(%{__holder__: id} = iv, new) do
     k = {:rubeam_holder, id}
@@ -100,8 +166,11 @@ defmodule RuBEAM.Holder do
   def dup(%Obj{ivars: %{__holder__: _} = iv} = o), do: %{o | ivars: new(state(iv))}
 
   @doc "Forget an object's state (its handles read as empty)."
+  def release(%Obj{ivars: %{__holder__: {:shared, ref}}}), do: (:ets.match_delete(@shared, {{ref, :_}, :_}); nil)
   def release(%Obj{ivars: %{__holder__: id}}), do: (PD.delete({:rubeam_holder, id}); nil)
   def release(_), do: nil
+
+  defp state_of({:shared, ref}), do: Map.new(:ets.match(@shared, {{ref, :"$1"}, :"$2"}), fn [k, v] -> {k, v} end)
 
   defp state_of(id) do
     case PD.get({:rubeam_holder, id}) do
@@ -274,12 +343,16 @@ defmodule RuBEAM.Holder do
     end
   end
 
+  # (one that's shared goes nowhere: it's read where it is)
+  defp inner(%Obj{ivars: %{__holder__: {:shared, _}}}, acc), do: acc
   defp inner(%Obj{ivars: %{__holder__: id}}, acc), do: [id | acc]
   defp inner(%_{} = s, acc), do: inner(Map.from_struct(s), acc)
   defp inner(m, acc) when is_map(m), do: :maps.fold(fn k, v, acc -> inner(v, inner(k, acc)) end, acc, m)
   defp inner([h | t], acc), do: inner(t, inner(h, acc))
   defp inner(t, acc) when is_tuple(t), do: t |> Tuple.to_list() |> inner(acc)
   defp inner(_, acc), do: acc
+
+  defp collect(%Obj{ivars: %{__holder__: {:shared, _}}}, seen), do: seen
 
   defp collect(%Obj{ivars: %{__holder__: id} = iv}, seen) do
     if is_map_key(seen, id) do
