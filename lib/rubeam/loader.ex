@@ -1891,7 +1891,7 @@ defmodule RuBEAM.Loader do
     end
   end
 
-  defp static_defined_test(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: false
+  defp static_defined_test(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: true
   defp static_defined_test(%{"type" => "call_node", "name" => "!", "receiver" => %{} = p, "arguments" => nil}) do
     v = static_defined_test(p)
     if v != nil, do: not v

@@ -8,7 +8,7 @@ defmodule RuBEAM.Lexer do
     :str     value = {parts, interpolated?}   parts: [{:s, text} | {:code, src, line}]
     :dsym    value = parts
     :regex   value = {parts, flags}
-    :words / :symbols   value = [text]
+    :words / :symbols   value = [parts], a word each
     :xstr    value = parts
   """
 
@@ -359,8 +359,8 @@ defmodule RuBEAM.Lexer do
     {tok, val, rest, line} =
       case t do
         w when w in [?w, ?W, ?i, ?I] ->
-          {parts, rest, line} = scan(rest, close, open, :sq, st.line)
-          words = parts |> Enum.map_join(fn {:s, s} -> s end) |> String.split()
+          {parts, rest, line} = scan(rest, close, open, if(w in [?w, ?i], do: :sq_words, else: :dq_words), st.line)
+          words = parts |> Enum.chunk_by(&(&1 == :space)) |> Enum.reject(&(hd(&1) in [:space, {:s, ""}]))
           {if(w in [?w, ?W], do: :words, else: :symbols), words, rest, line}
 
         ?q ->
@@ -459,13 +459,17 @@ defmodule RuBEAM.Lexer do
     do_scan(rest, close, open, mode, line, d, [buf, text], parts)
   end
 
-  defp do_scan(<<"\#{", rest::binary>>, close, open, mode, line, d, buf, parts) when mode in [:dq, :regex] do
+  # (`%w[a b\ c]`: what stands between two words)
+  defp do_scan(<<c, rest::binary>>, close, open, mode, line, d, buf, parts) when mode in [:sq_words, :dq_words] and c in ~c" \t\r\n\f\v",
+    do: do_scan(rest, close, open, mode, if(c == ?\n, do: line + 1, else: line), d, [], [:space | flush(buf, parts)])
+
+  defp do_scan(<<"\#{", rest::binary>>, close, open, mode, line, d, buf, parts) when mode in [:dq, :dq_words, :regex] do
     {code, rest, line2} = scan_code(rest, line, 1, [])
     do_scan(rest, close, open, mode, line2, d, [], [{:code, code, line} | flush(buf, parts)])
   end
 
   defp do_scan(<<"#", c, _::binary>> = bin, close, open, mode, line, d, buf, parts)
-       when mode == :dq and c in [?@, ?$] do
+       when mode in [:dq, :dq_words] and c in [?@, ?$] do
     rest = drop1(bin)
     {sigil, r} = if match?("@@" <> _, rest), do: {"@@", binary_part(rest, 2, byte_size(rest) - 2)}, else: {<<c>>, drop1(rest)}
     {name, r2} = take_ident(r)
@@ -509,6 +513,12 @@ defmodule RuBEAM.Lexer do
       ps -> ps
     end
   end
+
+  defp escape(mode, c, rest, _close, _open, line) when mode in [:sq_words, :dq_words] and c in ~c" \t\r\n\f\v",
+    do: {<<c>>, rest, if(c == ?\n, do: line + 1, else: line)}
+
+  defp escape(:sq_words, c, rest, close, open, line), do: escape(:sq, c, rest, close, open, line)
+  defp escape(:dq_words, c, rest, close, open, line), do: escape(:dq, c, rest, close, open, line)
 
   defp escape(:dq, c, rest, _close, _open, line) do
     case c do

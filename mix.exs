@@ -25,6 +25,9 @@ defmodule RuBEAM.MixProject do
   defp deps, do: [{:exqlite, "~> 0.44.0"},
     # the bcrypt gem's hashes (its C, compiled with RuBEAM)
     {:bcrypt_elixir, "~> 4.0"},
+    # Nokogiri::HTML5's parser: lexbor's, in C, by the HTML standard's own rules
+    # (what sanitizes HTML must read it as a browser does)
+    {:lazy_html, "~> 0.1.17", runtime: false},
     # 1.16.0 with three pull requests of nyo16's (775, 776, 777): what a WebSocket
     # is given at once goes out in one write
     {:bandit, github: "sampokuokkanen/bandit", ref: "80e1474dc0a2c6db4f665170f3fd1a2dcb2c7baf"}]

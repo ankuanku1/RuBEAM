@@ -1571,8 +1571,15 @@ defmodule RuBEAM.Runtime do
         if kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m)
 
       # unchanged (a method guessed mutating by its name)
-      Map.get(RuBEAM.Holder.state(outer.ivars), civ || iv, :__rubeam_undef__) === new ->
+      Map.get(RuBEAM.Holder.state(outer.ivars), if(civ in [nil, :either], do: iv, else: civ), :__rubeam_undef__) === new ->
         {nil, outer, :same}
+
+      # `return @name.split(":").last if …; @name`: the ivar's value now, or another
+      # that has nowhere to go (it was stored as the @name)
+      civ == :either ->
+        if RuBEAM.Holder.key?(outer.ivars, iv) and I.call(outer, r, [], nil, nil, env) === RuBEAM.Holder.get(outer.ivars, iv),
+          do: {nil, RuBEAM.Holder.put(outer, iv, new), :mutated},
+          else: if(kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m))
 
       civ != nil ->
         {nil, RuBEAM.Holder.put(outer, civ, new), :mutated}

@@ -3986,7 +3986,7 @@ defmodule RuBEAM.Compiler do
 
     # (`data.to_s`: a SafeBuffer's is itself, and a native takes its text)
     aq =
-      if length(aq) == length(n["arguments"]["arguments"]) do
+      if is_list(aq) and length(aq) == length(n["arguments"]["arguments"]) do
         Enum.zip_with(aq, n["arguments"]["arguments"], fn
           q, %{"type" => "call_node", "name" => "to_s", "arguments" => nil} -> quote(do: RT.plain_string(unquote(q)))
           q, _ -> q
@@ -8321,6 +8321,7 @@ defmodule RuBEAM.Compiler do
         cond do
           is_map_key(methods, writer) -> {:writer, writer}
           mentions_ivar?(body, "@" <> m) and not returns_ivar?(body, "@" <> m) -> :computed
+          mentions_ivar?(body, "@" <> m) and not only_ivar?(body, "@" <> m) -> :either
           true -> nil
         end
     end
@@ -8330,6 +8331,16 @@ defmodule RuBEAM.Compiler do
   defp mentions_ivar?(%{} = n, iv), do: Enum.any?(Map.values(n), &mentions_ivar?(&1, iv))
   defp mentions_ivar?(l, iv) when is_list(l), do: Enum.any?(l, &mentions_ivar?(&1, iv))
   defp mentions_ivar?(_, _), do: false
+
+  # is it always the ivar's (`@x`, or `@x = …`), with nothing returned earlier
+  defp only_ivar?(%{"type" => "instance_variable_" <> _, "name" => iv}, iv), do: true
+  defp only_ivar?(%{"type" => "statements_node", "body" => [_ | _] = b}, iv), do: only_ivar?(List.last(b), iv) and not returns?(b)
+  defp only_ivar?(_, _), do: false
+
+  defp returns?(%{"type" => "return_node"}), do: true
+  defp returns?(%{} = n), do: Enum.any?(Map.values(n), &returns?/1)
+  defp returns?(l) when is_list(l), do: Enum.any?(l, &returns?/1)
+  defp returns?(_), do: false
 
   # can the method's value be the ivar's: its last expression, or a `return`
   defp returns_ivar?(body, iv), do: tail_ivar?(body, iv) or return_ivar?(body, iv)

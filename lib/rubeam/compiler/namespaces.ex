@@ -147,7 +147,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   end
 
   # (Nokogiri here has no HTML5 parser: Loofah and rails-html-sanitizer ask)
-  defp static_defined(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: false
+  defp static_defined(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: true
 
   defp static_defined(%{"type" => "parentheses_node", "body" => %{"type" => "statements_node", "body" => [e]}}), do: static_defined(e)
   # `String.method_defined?(:encode)`: core classes from their method tables;

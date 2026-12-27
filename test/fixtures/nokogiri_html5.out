@@ -1,0 +1,146 @@
+"<p>a<b>b<i>c</b>d</i>"
+  F [["p", "", [], ["a", ["b", "", [], ["b", ["i", "", [], ["c"]]]], ["i", "", [], ["d"]]]]]
+  S "<p>a<b>b<i>c</i></b><i>d</i></p>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["p", "", [], ["a", ["b", "", [], ["b", ["i", "", [], ["c"]]]], ["i", "", [], ["d"]]]]]]]]]
+  S "<html><head></head><body><p>a<b>b<i>c</i></b><i>d</i></p></body></html>"
+"<table>x<b>y</b><tr><td>1"
+  F ["x", ["b", "", [], ["y"]], ["table", "", [], [["tbody", "", [], [["tr", "", [], [["td", "", [], ["1"]]]]]]]]]
+  S "x<b>y</b><table><tbody><tr><td>1</td></tr></tbody></table>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], ["x", ["b", "", [], ["y"]], ["table", "", [], [["tbody", "", [], [["tr", "", [], [["td", "", [], ["1"]]]]]]]]]]]]]
+  S "<html><head></head><body>x<b>y</b><table><tbody><tr><td>1</td></tr></tbody></table></body></html>"
+"<tr><td>1</td></tr>"
+  F ["1"]
+  S "1"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], ["1"]]]]]
+  S "<html><head></head><body>1</body></html>"
+"<template><p>in</p></template>"
+  F [["template", "", [], [["p", "", [], ["in"]]]]]
+  S "<template><p>in</p></template>"
+  D [["html", "", [], [["head", "", [], [["template", "", [], [["p", "", [], ["in"]]]]]], ["body", "", [], []]]]]
+  S "<html><head><template><p>in</p></template></head><body></body></html>"
+"<svg viewBox='0 0 1 1' xlink:href='#a'><foreignobject><p>x</p></foreignobject><title><b>q</b></title></svg>"
+  F [["svg", "svg", [[nil, "viewBox", "0 0 1 1"], ["xlink", "href", "#a"]], [["foreignObject", "svg", [], [["p", "", [], ["x"]]]], ["title", "svg", [], [["b", "", [], ["q"]]]]]]]
+  S "<svg viewBox=\"0 0 1 1\" xlink:href=\"#a\"><foreignObject><p>x</p></foreignObject><title><b>q</b></title></svg>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["svg", "svg", [[nil, "viewBox", "0 0 1 1"], ["xlink", "href", "#a"]], [["foreignObject", "svg", [], [["p", "", [], ["x"]]]], ["title", "svg", [], [["b", "", [], ["q"]]]]]]]]]]]
+  S "<html><head></head><body><svg viewBox=\"0 0 1 1\" xlink:href=\"#a\"><foreignObject><p>x</p></foreignObject><title><b>q</b></title></svg></body></html>"
+"<!-- c --><!x><?php a ?>"
+  F [[:comment, " c "], [:comment, "x"], [:comment, "?php a ?"]]
+  S "<!-- c --><!--x--><!--?php a ?-->"
+  D [[:comment, " c "], [:comment, "x"], [:comment, "?php a ?"], ["html", "", [], [["head", "", [], []], ["body", "", [], []]]]]
+  S "<!-- c --><!--x--><!--?php a ?--><html><head></head><body></body></html>"
+"a &amp; &lt; &nbsp; &notit; &#0;"
+  F ["a & <   ¬it; �"]
+  S "a &amp; &lt; &nbsp; ¬it; �"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], ["a & <   ¬it; �"]]]]]
+  S "<html><head></head><body>a &amp; &lt; &nbsp; ¬it; �</body></html>"
+"<a href=1 HREF=2 b>x</a>"
+  F [["a", "", [[nil, "href", "1"], [nil, "b", ""]], ["x"]]]
+  S "<a href=\"1\" b=\"\">x</a>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["a", "", [[nil, "href", "1"], [nil, "b", ""]], ["x"]]]]]]]
+  S "<html><head></head><body><a href=\"1\" b=\"\">x</a></body></html>"
+"<body class=q>z</body>"
+  F ["z"]
+  S "z"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [[nil, "class", "q"]], ["z"]]]]]
+  S "<html><head></head><body class=\"q\">z</body></html>"
+"<noscript><p>n</p></noscript>"
+  F [["noscript", "", [], [["p", "", [], ["n"]]]]]
+  S "<noscript><p>n</p></noscript>"
+  D [["html", "", [], [["head", "", [], [["noscript", "", [], []]]], ["body", "", [], [["p", "", [], ["n"]]]]]]]
+  S "<html><head><noscript></noscript></head><body><p>n</p></body></html>"
+"<textarea>\n\n<b>x</textarea>"
+  F [["textarea", "", [], ["\n<b>x"]]]
+  S "<textarea>\n&lt;b&gt;x</textarea>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["textarea", "", [], ["\n<b>x"]]]]]]]
+  S "<html><head></head><body><textarea>\n&lt;b&gt;x</textarea></body></html>"
+"<pre>\nq</pre>"
+  F [["pre", "", [], ["q"]]]
+  S "<pre>q</pre>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["pre", "", [], ["q"]]]]]]]
+  S "<html><head></head><body><pre>q</pre></body></html>"
+"<script>a<b</script>"
+  F [["script", "", [], ["a<b"]]]
+  S "<script>a<b</script>"
+  D [["html", "", [], [["head", "", [], [["script", "", [], ["a<b"]]]], ["body", "", [], []]]]]
+  S "<html><head><script>a<b</script></head><body></body></html>"
+"x\u0000y\r\nz"
+  F ["xy\nz"]
+  S "xy\nz"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], ["xy\nz"]]]]]
+  S "<html><head></head><body>xy\nz</body></html>"
+"<math><mtext><table><mglyph><style><!--</style><input>q"
+  F [["math", "MathML", [], [["mtext", "MathML", [], [["mglyph", "", [], [["style", "", [], ["<!--"]], ["input", "", [], []], "q"]], ["table", "", [], []]]]]]]
+  S "<math><mtext><mglyph><style><!--</style><input>q</mglyph><table></table></mtext></math>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["math", "MathML", [], [["mtext", "MathML", [], [["mglyph", "", [], [["style", "", [], ["<!--"]], ["input", "", [], []], "q"]], ["table", "", [], []]]]]]]]]]]
+  S "<html><head></head><body><math><mtext><mglyph><style><!--</style><input>q</mglyph><table></table></mtext></math></body></html>"
+"<math><mtext><mglyph><style>a&lt;<!--</style>q"
+  F [["math", "MathML", [], [["mtext", "MathML", [], [["mglyph", "MathML", [], [["style", "MathML", [], ["a<", [:comment, "</style>q"]]]]]]]]]]
+  S "<math><mtext><mglyph><style>a&lt;<!--</style>q--></style></mglyph></mtext></math>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["math", "MathML", [], [["mtext", "MathML", [], [["mglyph", "MathML", [], [["style", "MathML", [], ["a<", [:comment, "</style>q"]]]]]]]]]]]]]]
+  S "<html><head></head><body><math><mtext><mglyph><style>a&lt;<!--</style>q--></style></mglyph></mtext></math></body></html>"
+"<math><annotation-xml><svg><title><b>x</b></title></svg></annotation-xml><annotation-xml encoding=text/html><p>y</p></annotation-xml></math>"
+  F [["math", "MathML", [], [["annotation-xml", "MathML", [], [["svg", "svg", [], [["title", "svg", [], [["b", "", [], ["x"]]]]]]]], ["annotation-xml", "MathML", [[nil, "encoding", "text/html"]], [["p", "", [], ["y"]]]]]]]
+  S "<math><annotation-xml><svg><title><b>x</b></title></svg></annotation-xml><annotation-xml encoding=\"text/html\"><p>y</p></annotation-xml></math>"
+  D [["html", "", [], [["head", "", [], []], ["body", "", [], [["math", "MathML", [], [["annotation-xml", "MathML", [], [["svg", "svg", [], [["title", "svg", [], [["b", "", [], ["x"]]]]]]]], ["annotation-xml", "MathML", [[nil, "encoding", "text/html"]], [["p", "", [], ["y"]]]]]]]]]]]
+  S "<html><head></head><body><math><annotation-xml><svg><title><b>x</b></title></svg></annotation-xml><annotation-xml encoding=\"text/html\"><p>y</p></annotation-xml></math></body></html>"
+[397, Integer, Integer]
+[398, Integer, Integer]
+[399, Integer, nil]
+[400, Integer, nil]
+[401, nil, nil]
+[397, Integer]
+[398, Integer]
+[399, nil]
+[400, nil]
+[401, nil]
+"<!DOCTYPE html><html><head></head><body>x</body></html>"
+[Nokogiri::XML::DTD, Nokogiri::XML::Element]
+1
+"<!DOCTYPE html><!-- a --><!-- b --><html><head></head><body>x</body></html>"
+[Nokogiri::XML::DTD, Nokogiri::XML::Comment, Nokogiri::XML::Comment, Nokogiri::XML::Element]
+1
+"<!DOCTYPE html><html><head></head><body>x</body></html>"
+[Nokogiri::XML::DTD, Nokogiri::XML::Element]
+1
+"<html><head></head><body>x</body></html>"
+[Nokogiri::XML::Element]
+1
+"<p title=\"a&amp;b&quot;&lt;&gt;&nbsp;\">x&nbsp;<!-- q --><br>y<input checked=\"\"></p><svg xmlns:xlink=\"x\" xmlns=\"q\"><a xlink:href=\"1\" xml:lang=\"e\">s</a></svg><table><tbody><tr><td>1</td></tr></tbody></table>"
+"<p title=\"a&amp;b&quot;&lt;&gt;&nbsp;\">x&nbsp;<!-- q --><br>y<input checked=\"\"></p><svg xmlns:xlink=\"x\" xmlns=\"q\"><a xlink:href=\"1\" xml:lang=\"e\">s</a></svg><table><tbody><tr><td>1</td></tr></tbody></table>"
+"<p title=\"a&amp;b&quot;&lt;&gt;&nbsp;\">x&nbsp;<!-- q --><br>y<input checked=\"\"></p><svg xmlns:xlink=\"x\" xmlns=\"q\"><a xlink:href=\"1\" xml:lang=\"e\">s</a></svg><table><tbody><tr><td>1</td></tr></tbody></table>"
+"x&nbsp;<!-- q --><br>y<input checked=\"\">"
+"<svg xmlns:xlink=\"x\" xmlns=\"q\"><a xlink:href=\"1\" xml:lang=\"e\">s</a></svg>"
+[["href", "href", "xlink", "http://www.w3.org/1999/xlink", "1"], ["lang", "lang", "xml", "http://www.w3.org/XML/1998/namespace", "e"]]
+"1"
+nil
+["href", "lang"]
+{"href" => "1", "lang" => "e"}
+"<p title=\"a&amp;b&quot;&lt;&gt;&nbsp;\"><b>1<li>2</li></b></p>"
+"<table><tbody><tr><td>1<i>z</i></td></tr></tbody></table>"
+"<table><tbody><tr><td>q</td></tr></tbody></table>"
+"<table><tbody><tr><td><u>r</u>t</td></tr></tbody></table>"
+"1"
+Nokogiri::HTML5::DocumentFragment
+Nokogiri::HTML5::Document
+Nokogiri::HTML4::Document
+Nokogiri::XML::Text
+Nokogiri::HTML5::DocumentFragment
+"<b>q</b>"
+nil
+"UTF-8"
+Array
+Array
+true
+13
+11
+"html"
+"<html><head></head><body><p>a</p></body></html>"
+Nokogiri::HTML5::Document
+"<html><head></head><body><p>x</p></body></html>"
+"<html><head></head><body><p>x</p></body></html>"
+"<p>x</p>"
+"<style>a<b&amp;</style><xmp>a<b</xmp><iframe><p></iframe><noembed>&lt;</noembed><plaintext>x<y></plaintext>"
+"<img src=\"x\"><isindex><keygen>q<param></isindex>"
+""
+""
+"<html><head></head><body></body></html>"
