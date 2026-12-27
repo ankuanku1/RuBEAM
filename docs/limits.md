@@ -91,6 +91,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   response, or fill in a copy of the result. `load_async` without an executor runs its query when it's called.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a
   fixture file's ERB, helpers of `ActiveRecord::FixtureSet.context_class` aren't there.
+- Action Cable's broadcasts reach the clients of one server. Several servers would need an adapter that sends
+  them between connected Erlang nodes, which isn't written; Rails' `redis` adapter is untested.
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)).
   UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`) don't yet. A socket the program drops without
   closing stays open until it ends: no garbage collector closes it.

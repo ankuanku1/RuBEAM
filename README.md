@@ -69,7 +69,7 @@ CRuby's.
 | **Active Job** | inline and test adapters |
 | **Active Storage** | disk service, attachments; no variants or previews yet |
 | **Action Text** | fragments; the rich text model is untested |
-| **Action Cable** | over WebSockets, a BEAM process for each: 3-6 times Puma's broadcasts (one process of each) |
+| **Action Cable** | over WebSockets, a BEAM process for each; no Redis needed, on one server |
 | **Railties** | `initialize!`, the middleware stack, the logger |
 
 [Rails on RuBEAM](docs/rails.md) says how each part works. Rack, Loofah and other pure-Ruby gems run
@@ -82,11 +82,20 @@ A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple
 
 | requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| a list of 10 posts, 32 connections | 13,800 | 15,600 | 16,200 |
-| one post, 32 connections | 15,900 | 17,900 | 18,300 |
-| the list, while 2 other requests compute | 12,500 | 13,100 | 13,500 |
-| the list, while 8 other requests compute | 9,400 | 3,800 | 3,800 |
-| memory after the load | 230 MB | 820 MB | 954 MB |
+| a list of 10 posts, 32 connections | 14,000 | 15,300 | 15,800 |
+| one post, 32 connections | 15,800 | 17,900 | 18,400 |
+| the list, while 2 other requests compute | 12,700 | 12,800 | 13,400 |
+| the list, while 8 other requests compute | 8,400 | 3,600 | 3,800 |
+| memory after the load | 256 MB | 841 MB | 1,021 MB |
+
+Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes, with Redis between them:
+
+| | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|
+| messages/s delivered, broadcasts in a row | 523,000 | 130,000 | 118,000 |
+| one broadcast reaches everyone | 18 ms | 26 ms | 24 ms |
+| actions called and answered/s, 50 clients | 56,000 | 31,000 | 30,000 |
+| memory with 1,000 clients | 150 MB | 431 MB | 484 MB |
 
 One request alone takes 2.0-2.7 times as long as on YJIT: 0.39 ms for the list, against 0.18.
 

@@ -85,6 +85,8 @@ cpu = fn -> {o, 0} = System.cmd("ps", ["-Ao", "pid=,ppid=,time="])
   end end
 c0 = cpu.(); Process.sleep(6000)
 IO.puts("  idle: #{Float.round((cpu.() - c0) / 6 * 100, 1)}% of a core (a heartbeat every 3 s each)")
+# (warm: YJIT compiles what it has seen a few times, in each process)
+for _ <- 1..3 do get.("/say?1&hi&50"); wait.(wait, :got, n * 50) end
 one = for _ <- 1..15 do t = now.(); get.("/say?1&hi"); wait.(wait, :got, n); d = now.() - t; Process.sleep(100); d end |> Enum.sort()
 IO.puts("  one broadcast reaches all #{n} in #{Float.round(Enum.at(one, 7) / 1000, 1)} ms (median of 15)")
 many = max(20, div(200_000, n))
