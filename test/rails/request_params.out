@@ -1,0 +1,89 @@
+{"controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+ActiveSupport::HashWithIndifferentAccess
+{}
+ActiveSupport::HashWithIndifferentAccess
+{}
+{}
+"é"
+ActiveSupport::HashWithIndifferentAccess
+{"controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+ActiveSupport::HashWithIndifferentAccess
+{}
+ActiveSupport::HashWithIndifferentAccess
+{}
+{}
+"é"
+ActiveSupport::HashWithIndifferentAccess
+{"controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"a" => "1", "b" => {"c" => "2"}, "controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"a" => "1", "b" => {"c" => "2"}, "controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+ActiveSupport::HashWithIndifferentAccess
+{"a" => "1", "b" => {"c" => "2"}}
+ActiveSupport::HashWithIndifferentAccess
+{"a" => "1", "b" => {"c" => "2"}}
+{}
+"é"
+ActiveSupport::HashWithIndifferentAccess
+{"a" => "1", "b" => {"c" => "2"}, "controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"id" => "é", "controller" => "a", "action" => "b", "h" => {"x" => [1, {"y" => 2}]}}
+{"id" => "é", "controller" => "a", "action" => "b", "h" => {"x" => [1, {"y" => 2}]}}
+ActiveSupport::HashWithIndifferentAccess
+{"id" => "9"}
+ActiveSupport::HashWithIndifferentAccess
+{"id" => "9"}
+{}
+"é"
+ActiveSupport::HashWithIndifferentAccess
+{"id" => "é", "controller" => "a", "action" => "b", "h" => {"x" => [1, {"y" => 2}]}}
+{}
+{}
+ActiveSupport::HashWithIndifferentAccess
+{}
+ActiveSupport::HashWithIndifferentAccess
+{}
+{}
+nil
+NilClass
+{}
+{"p" => "1", "id" => "é", "controller" => "a", "action" => "b", "h" => {"x" => [1, {"y" => 2}]}}
+{"p" => "1", "id" => "é", "controller" => "a", "action" => "b", "h" => {"x" => [1, {"y" => 2}]}}
+ActiveSupport::HashWithIndifferentAccess
+{}
+ActiveSupport::HashWithIndifferentAccess
+{}
+{"p" => "1", "id" => "4"}
+"é"
+ActiveSupport::HashWithIndifferentAccess
+{"p" => "1", "id" => "é", "controller" => "a", "action" => "b", "h" => {"x" => [1, {"y" => 2}]}}
+{"p" => "1", "z" => "1", "controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"p" => "1", "z" => "1", "controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+ActiveSupport::HashWithIndifferentAccess
+{"z" => "1"}
+ActiveSupport::HashWithIndifferentAccess
+{"z" => "1"}
+{"p" => "1"}
+"é"
+ActiveSupport::HashWithIndifferentAccess
+{"p" => "1", "z" => "1", "controller" => "a", "action" => "b", "id" => "é", "h" => {"x" => [1, {"y" => 2}]}}
+{"a" => 1, "b" => {"c" => 2}}
+{"a" => 1, "b" => {"c" => 2}, "z" => 1}
+7
+ActiveSupport::HashWithIndifferentAccess
+{"a" => 1, "b" => {"c" => 2}, "z" => 1, "q" => 3}
+false
+2
+"abab"
+false
+Sub
+{"a" => 1, "b" => 2}
+["/plain", 0, 200, "Accept, X-Requested-With"]
+["/plain", 1, 200, "Accept, Content-Type, X-Requested-With"]
+["/set", 0, 200, "Origin, accept, X-Requested-With"]
+["/set", 1, 200, "Origin, accept, Content-Type, X-Requested-With"]
+["/star", 0, 200, "*"]
+["/star", 1, 200, "*"]
+["/plain?format=html", 0, 200, nil]
+["/plain?format=html", 1, 200, nil]

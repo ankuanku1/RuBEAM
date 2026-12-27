@@ -12,6 +12,7 @@ Times against CRuby with YJIT, and what was done to get there. How to measure is
 - [Core methods on large data](#core-methods-on-large-data)
 - [Startup](#startup)
 - [The VM's tables](#the-vms-tables)
+- [Where a request's time goes](#where-a-requests-time-goes)
 - [Next](#next)
 - [Small benchmarks against YJIT](#small-benchmarks-against-yjit)
 
@@ -1061,6 +1062,36 @@ name that is no atom anywhere is now kept only until 5,000 of them are (1 MB): a
 such names are far fewer (`superclass=`, `title_was`; not keeping them at all cost /posts 3%).
 `test/fixtures/names_from_outside.rb` and a test that 5,000 names make no atoms.
 
+## Where a request's time goes
+
+`/posts`, 2026-12-27, Apple M1 Max, load average 6-8, each part the difference of two pieces timed alone (`bench/rails/phases.rb`), µs:
+
+| | RuBEAM | CRuby 4.0 YJIT |
+|---|---:|---:|
+| the process, or thread | 20 | 33 |
+| routing and the controller | 145 | 40 |
+| the query and its records | 84 | 47 |
+| the view, and the rest | 143 | 70 |
+| all of it | 392 | 190 |
+
+The controller is half of the difference. One action, `self.response_body = "ok"`, with more of `ActionController::Base` each
+time, best of 8 rounds, load average 7-20, µs with the process or thread:
+
+| | RuBEAM | CRuby 4.0 YJIT |
+|---|---:|---:|
+| `Metal` | 49 | 41 |
+| with callbacks, then rescue | 50 | 41 |
+| and instrumentation | 95 | 61 |
+| and parameter wrapping | 97 | 60 |
+| `Base` | 119 | 65 |
+| `Base`, `head :ok` | 129 | 68 |
+| `Base`, `render plain: "ok"` | 170 | 76 |
+
+Instrumentation is mostly reading the request: its parameters, filtered, and its format. **Parameters of a request with
+no query and no body** were four `HashWithIndifferentAccess`es, copied and merged, to hold the route's. Now it's one, a
+copy of one is `Hash#dup`, and a response without a `Vary` gets it without splitting and comparing (24 → 16 µs for the
+parameters, 158 → 148 for `render plain:`, load average 15-20).
+
 ## Next
 
 Measured on `/posts` (December 2026): 3,420 compiled Ruby calls a request, 3,190 into the runtime,
@@ -1079,8 +1110,6 @@ In that order:
   constant takes ~10 ns, so folding what's left would save at most ~10 µs, for code made
   again whenever one changes. Left: the calls around those reads (a run-time method called
   directly, callback chains).
-- **Fixed object layouts.** Once a class's ivars are known, ivars become tuple slots, as YJIT's
-  shapes do, but decided when compiling.
 - **Types from the booted app.** Values seen at boot feed type inference, so fewer calls go
   through the protocol for mutating names. Types for parameters and method results, so that more
   ivars type.
@@ -1089,6 +1118,13 @@ Measured and not worth doing (December 2026, load average 2–4):
 
 - **`Mime[]`**: 0.16 µs a call, three a request. **`current_role` and `current_shard`** without the
   empty stack: 0.03 µs a call.
+- **Fixed object layouts** (ivars as tuple slots, as YJIT's shapes, but decided when compiling). At most
+  ~2 µs of a request. The VM already keeps a map of up to 32 keys as an array, with its keys shared by
+  its copies: a read takes 2.5-8 ns, from a tuple ~1, and a write 9 ns in both. `/posts` makes 257
+  reads and 51 writes of ivars kept in the object, `/posts/3` 237 and 36 (counted in compiled code). The
+  other 255 and 223 reads are holders', ~37 ns each, nearly all of it the process dictionary, which slots leave as it is.
+  (Time such loops with a large `min_heap_size`: in a small heap a map update seemed to take 45-130 ns,
+  all but 9 of it garbage collections.)
 - **Short lists kept as lists** in vector locals (lists of 8 or fewer elements): no gain.
 - **Typing more receivers of mutating names.** A call by a name some class mutates through, on a
   core receiver the compiler can't type (a method's result, a local), goes through
