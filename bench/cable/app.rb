@@ -5,7 +5,7 @@ require "logger"
 # (each by its full path: a config kept in a variable would be a copy)
 ActionCable::Server::Base.config.logger = Logger.new(ENV["CABLE_LOG"] || nil)
 ActionCable::Server::Base.config.logger.level = Logger::INFO
-ActionCable::Server::Base.config.cable = { "adapter" => "async" }
+ActionCable::Server::Base.config.cable = ENV["CABLE_REDIS"] ? { "adapter" => "redis", "url" => ENV["CABLE_REDIS"] } : { "adapter" => "async" }
 ActionCable::Server::Base.config.allowed_request_origins = ["http://ok.test"]
 
 class ChatChannel < ActionCable::Channel::Base
