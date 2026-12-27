@@ -156,6 +156,20 @@ swapped order, OTP 29 (load average 3-10):
 to 2% of its requests/s with 256 (77,461-79,549 against 79,941-81,011). In an earlier measurement 2,000
 words took less memory than 20,000 and gave 10-15% fewer requests/s.
 
+**The Rack env is made in Elixir.** In Ruby (`shims/rubeam/server.rb`) each header was upcased, translated and looked
+up: 5 µs a request with the one header `wrk` sends, 30 with a browser's sixteen. Now common names have their keys
+ready, and the env starts as a large hash, which Rails reads and writes faster. The response's headers are gone through once, not twice. With a
+browser's headers, three alternated rounds, 2 s a load, load average 5-9:
+
+| requests/s | before | after |
+|---|---:|---:|
+| `/posts`, 1 connection | 1,037-1,773 | 1,151-1,955 |
+| `/posts`, 32 connections | 14,144-14,748 | 15,110-15,377 |
+| `/posts/3`, 32 connections | 15,131-16,094 | 16,909-16,947 |
+| `/posts`, 32 connections, `wrk`'s own header | 16,575-16,804 | 16,605-16,825 |
+
+(The first round's one connection was slow for both.) `wrk` sends almost no headers, so the tables here that use it don't show this.
+
 <a id="a-heap-the-vm-can-reuse"></a>**A heap the VM can reuse.** The VM rounds a heap up to one of its own sizes: 50,000 words were 75,113, 601 KB.
 A block over 512 KB (`erts_alloc`'s `sbct`) gets memory of its own from the system, fresh for each request, and
 gives it back at the end. 46,000 words are 46,422, 371 KB, which stays with the VM. `/posts` allocates
