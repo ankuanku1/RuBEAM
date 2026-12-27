@@ -37,6 +37,19 @@ defmodule RuBEAM.Native.Pool do
   def reg_put(k, v), do: (ensure_started(); :ets.insert(@table, {k, v}); v)
   def reg_delete(k), do: (v = reg_get(k); :ets.delete(@table, k); v)
 
+  # A ConnectionPool is looked up twice a request and replaced only by
+  # establish_connection: read from a persistent term, which copies nothing (the
+  # table's row is copied each time, 0.7 us). The table has it too, for reg_values.
+  def pool_get(k), do: :persistent_term.get({__MODULE__, k}, nil)
+
+  def pool_put(k, v) do
+    reg_put(k, v)
+    :persistent_term.put({__MODULE__, k}, RuBEAM.Native.SharedMap.share(v))
+    v
+  end
+
+  def pool_delete(k), do: (v = reg_delete(k); :persistent_term.erase({__MODULE__, k}); v)
+
   @doc "Values whose (list) key starts with `first`, oldest first."
   def reg_values(first) do
     ensure_started()

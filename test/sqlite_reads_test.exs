@@ -5,7 +5,7 @@ defmodule RuBEAM.SQLiteReadsTest do
   alias Exqlite.Sqlite3NIF, as: NIF
 
   @rows "with recursive c(n) as (select 1 union all select n+1 from c where n<1000) insert into t select n, 'v'||n from c"
-  # (hundreds of thousands of opcodes: over the budget)
+  # (hundreds of thousands of opcodes: over the 0.2 ms)
   @long "with recursive c(n) as (select 1 union all select n+1 from c where n<100000) select count(*) from c"
 
   setup do
@@ -35,12 +35,22 @@ defmodule RuBEAM.SQLiteReadsTest do
     end
   end
 
-  test "a read over its budget starts over: every row once", %{a: a} do
+  test "a read out of time starts over: every row once", %{a: a} do
     long = prepare(a, @long)
     for _ <- 1..2, do: assert(read(a, long) == {:done, [[100_000]]})
 
     some = prepare(a, "with recursive c(n) as (select 1 union all select n+1 from c where n<30000) select n from c where n < 4 or n = 30000")
     assert all(a, some) == [[1], [2], [3], [30_000]]
+  end
+
+  test "a statement whose runs are long and short", %{a: a} do
+    stmt = prepare(a, "with recursive c(n) as (select 1 union all select n+1 from c where n < ?) select count(*) from c")
+
+    # (after a long run, the next 64 start on a dirty scheduler)
+    for n <- [100_000] ++ List.duplicate(3, 70) ++ [100_000, 3] do
+      NIF.bind_integer(stmt, 1, n)
+      assert read(a, stmt) == {:done, [[n]]}
+    end
   end
 
   test "a long read leaves the open transaction as it was", %{a: a, b: b} do

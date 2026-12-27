@@ -111,6 +111,63 @@ defmodule RuBEAM.Native.View do
     end
   end
 
+  # --- LookupContext#find -----------------------------------------------------
+  # What a template search found, for every process: persistent terms, as a
+  # template is large and read without copying. Each is kept with the version
+  # it was found at; clearing a resolver's cache makes a new version, and what
+  # was kept before is found again, and replaced, when next asked for.
+  # Names can come from outside (`render params[:page]`), so only so many are kept.
+  @templates_max 10_000
+
+  defp templates do
+    case :persistent_term.get({__MODULE__, :templates}, nil) do
+      nil -> RuBEAM.Once.put({__MODULE__, :templates}, :atomics.new(2, signed: false))
+      a -> a
+    end
+  end
+
+  def templates_version, do: :atomics.get(templates(), 1)
+  def templates_cleared, do: (:atomics.add(templates(), 1, 1); nil)
+
+  @doc "the template kept for a search (nil: it found none), or :__missing__"
+  def template_found(paths, details, name, prefixes, partial, keys, formats) do
+    case :persistent_term.get({__MODULE__, :template, paths, details, name, prefixes, partial, keys, formats}, nil) do
+      {version, found} -> if version == templates_version(), do: found, else: {:sym, "__missing__"}
+      nil -> {:sym, "__missing__"}
+    end
+  end
+
+  @doc "keeps what a search begun at `version` found; returns it"
+  def template_keep(version, paths, details, name, prefixes, partial, keys, formats, found) do
+    key = {__MODULE__, :template, paths, details, name, prefixes, partial, keys, formats}
+
+    cond do
+      version != templates_version() or not RuBEAM.Native.Memo.plain?({name, prefixes, partial, keys, formats}) ->
+        :ok
+
+      :persistent_term.get(key, nil) != nil ->
+        :persistent_term.put(key, {version, RuBEAM.Native.SharedMap.share(found)})
+
+      :atomics.get(templates(), 2) < @templates_max ->
+        :atomics.add(templates(), 2, 1)
+        RuBEAM.Once.put(key, {version, RuBEAM.Native.SharedMap.share(found)})
+
+      true ->
+        :ok
+    end
+
+    found
+  end
+
+  # --- Http::Utils.check_param_encoding ---------------------------------------
+  @doc "is every string in these parameters valid UTF-8, with nothing in them but plain values"
+  def all_valid(s) when is_binary(s), do: String.valid?(s)
+  def all_valid({:sym, _}), do: true
+  def all_valid(x) when is_atom(x) or is_number(x), do: true
+  def all_valid({:hash, pairs}), do: Enum.all?(pairs, fn {k, v} -> all_valid(k) and all_valid(v) end)
+  def all_valid(l) when is_list(l), do: Enum.all?(l, &all_valid/1)
+  def all_valid(_), do: false
+
   # --- a partial collection ------------------------------------------------
   @doc """
   Renders `items` with the view's compiled template method `method` into the

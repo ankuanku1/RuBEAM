@@ -541,11 +541,15 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 - **Short reads.** Finding a row by its id takes SQLite about 1 µs, and waking a dirty scheduler for it 5-20. A
   SELECT now starts on the scheduler its process is on (`read_step`, added to exqlite by `patches/exqlite.patch`,
-  which `mix.exs` applies). It goes to a dirty one, from its first row, when it uses up its budget (about 4,000 of
-  SQLite's opcodes; the statement goes there directly from then on), when the database is locked, when another
-  process is using the connection, or when the statement can write. After 0.2 ms it hands back the rows it has, and a
-  dirty scheduler reads the rest. What the budget can't see is a slow disk: a page SQLite reads from it holds up the
-  other processes on that scheduler. The call alone, µs, median and slowest tenth, 3,000 of each interleaved
+  which `mix.exs` applies). It goes to a dirty one, from its first row, when it isn't
+  done after 0.2 ms (the statement's next 64 runs then go there directly), when the database is locked, when another
+  process is using the connection, or when the statement can write. If it has rows by then, it hands those back, and
+  a dirty scheduler reads the rest. The clock is read after each row and every 20 of SQLite's opcodes, because each
+  opcode may wait for the disk. Counting opcodes instead (4,000 at first) let a sum over 100 pages that weren't in
+  memory hold a scheduler for 21 ms, and an unindexed scan of rows that were for 8. With the clock, neither did for
+  1 ms (1.2 GB database, each run on a copy the system had no pages of, load average 10-21). What the clock can't
+  interrupt is one slow read from the disk, about 0.1 ms on this laptop's SSD and more on a network disk, or one slow
+  opcode, such as sorting many rows. The call alone, µs, median and slowest tenth, 3,000 of each interleaved
   (load average 20-45):
 
   | | dirty | here |
@@ -657,6 +661,22 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   between contexts and compares with CRuby. It found `LookupContext#locale=` setting the locale on
   a copy of `I18n.config`, which lost it; it goes through `I18n.locale=` now.
 
+- **Template searches, layouts and view paths, kept.** A request makes four template searches (its view,
+  each layout its controller may have, a partial), 2.8 µs each: the details merged and hashed, the
+  prefixes gone through, the details compared. `LookupContext#find`
+  (shims/patches/action_view/lookup_context.after.rb) keeps what a search found, or that it found
+  nothing, in a persistent term (`RuBEAM.Native.View.template_found`), by the resolvers, the details and
+  what's asked for: 0.3-0.45 µs. `clear_cache` on any resolver makes everything kept be found again.
+  Only for Rails' own `FileSystemResolver`, with the cache on and no option but `formats`; at most 10,000
+  searches are kept, as names can come from outside. Around the searches: `controller_path` asked
+  `anonymous?` before reading its kept answer (0.5 → 0.05 µs), a layout's name was asked through `send`
+  and each superclass through `respond_to?` (finding the layout 13.2 → 3.6-4.1 µs, searches
+  included), and `PathRegistry.get_view_paths` calling itself wrote the paths back through each class
+  (1.2 → 0.45 µs). With the two changes below (the pool, path parameters), `/posts` 445-461 → 414-419 µs,
+  `/posts/3` 393-398 → 360-366 (`request.rb`, four alternated rounds, load average falling from 13 to 7).
+  `test/rails/lookup_templates.rb` changes the details, the view paths, the files and the caches between
+  searches, against CRuby.
+
 ## Requests, events and logging
 
 - **Notifications without a Handle.** An action fires three events (`start_processing`,
@@ -697,6 +717,12 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `/posts` 460-469 → 451-459 µs, `/posts/3` 401-408 → 392-397 (`phases.rb`, three alternated
   rounds, load average 4.5-7). What's left, about 19 calls an event in `Instrumenter#instrument`,
   is the compiler's: the protocol for mutating names on `payload` and `@id`, and the block's box.
+- **The connection pool read without a copy.** `connection_pool`, twice a request, copied the pool out of
+  an ETS table each time (0.77 µs); it's in a persistent term too, written only by
+  `establish_connection` and `remove_connection` (1.75 → 1.2-1.3 µs a call).
+- **Path parameters checked natively.** `check_param_encoding` goes through Rails' method only when a
+  native pass finds something that isn't valid UTF-8 (0.43 → 0.15 µs). An invalid one now raises
+  `BadRequest`, as in Rails: its `initialize` reads `$!`, which raised a NameError here.
 - **Controller config inherits live.** A controller class's config is an InheritableOptions over
   its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
   so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached
@@ -1008,11 +1034,9 @@ Measured on `/posts` (December 2026): 3,420 compiled Ruby calls a request, 3,190
 1,550 core builtins, 1,110 holder reads, 560 `persistent_term` reads, 330 `MethodCache` lookups.
 In that order:
 
-- **Rails code that repeats the same work every request.** About 1,100 of a request's ~11,800
-  calls give the same answer every time after boot. The first part is done (the lookup context's
-  default details, in Views and tags; `listening?` and the instrumenter, in Requests, events and
-  logging). Still to do: the layout name and view paths, template search
-  (`find_best_by_details`), the parameter encoding check, connection lookups, and `Mime[]`.
+- **Rails code that repeats the same work every request.** Done: the lookup context's default
+  details, template searches, layouts and view paths (Views and tags); `listening?`, the
+  instrumenter, the connection pool and the path parameters (Requests, events and logging).
 - **Specializing after boot.** Boot state read as constants: methods defined at run time called
   directly, `class_attribute` and config values, `respond_to?`, callback chains, with a fallback
   when something changes after boot. The reads of boot state (persistent terms, `CoreChanged`,
@@ -1026,6 +1050,8 @@ In that order:
 
 Measured and not worth doing (December 2026, load average 2–4):
 
+- **`Mime[]`**: 0.16 µs a call, three a request. **`current_role` and `current_shard`** without the
+  empty stack: 0.03 µs a call.
 - **Short lists kept as lists** in vector locals (lists of 8 or fewer elements): no gain.
 - **Typing more receivers of mutating names.** A call by a name some class mutates through, on a
   core receiver the compiler can't type (a method's result, a local), goes through

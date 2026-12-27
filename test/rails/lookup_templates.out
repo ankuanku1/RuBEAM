@@ -1,0 +1,40 @@
+index: ["a/posts/index.html.erb", "a/posts/index.html.erb"]
+symbol: ["a/posts/index.html.erb", "a/posts/index.html.erb"]
+path in the name: ["a/posts/index.html.erb", "a/posts/index.html.erb"]
+second prefix: ["a/posts/index.html.erb", "a/posts/index.html.erb"]
+missing: [nil, nil]
+partial: ["a/posts/_row.html.erb", "a/posts/_row.html.erb"]
+not a partial: [nil, nil]
+json: ["a/posts/index.json.erb", "a/posts/index.json.erb"]
+text: [nil, nil]
+phone: ["a/posts/index.html+phone.erb", "a/posts/index.html+phone.erb"]
+locals: [[[], ["row"]], [[], ["row"]]]
+find!: ["Missing template posts/gone wi", "Missing template posts/gone wi"]
+formats=: ["a/posts/index.json.erb", "a/posts/index.json.erb"]
+variants=: ["a/posts/index.html+phone.erb", "a/posts/index.html+phone.erb"]
+locale=: ["a/posts/index.fi.html.erb", "a/posts/index.fi.html.erb"]
+back: ["a/posts/index.html.erb", "a/posts/index.html.erb"]
+b first: ["b/posts/index.html.erb", "b/posts/index.html.erb"]
+a first: ["a/posts/index.html.erb", "a/posts/index.html.erb"]
+before append: [nil, nil]
+after append: ["b/posts/only_b.html.erb", "b/posts/only_b.html.erb"]
+asked: 3
+no file: [nil, nil]
+a file, still kept: [nil, nil]
+without the cache: true
+cleared: ["new.html.erb", "new.html.erb"]
+deleted, still kept: ["new.html.erb", "new.html.erb"]
+resolvers cleared: [nil, nil]
+another thread: a/posts/index.html.erb
+[["/a"], ["/a"], ["/a"], ["/b"]]
+["posts", "special"]
+layout: ["a/layouts/application.html.erb", "a/layouts/application.html.erb"]
+special: ["special", "special"]
+no layout: [nil, nil]
+chosen nil: ["a/layouts/application.html.erb", "a/layouts/application.html.erb"]
+chosen false: [false, false]
+chosen "special": ["special", "special"]
+{id: "3", name: "pää"}
+"BadRequest: Invalid path parameters: Invalid encoding for parameter: bad �"
+"BadRequest: Invalid path parameters: Invalid encoding for parameter: �"
+{nested: {deep: ["ok", nil, 3, :sym]}}

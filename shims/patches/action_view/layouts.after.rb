@@ -51,15 +51,17 @@ module ActionView
 
       # (Rails' default_behavior)
       def __implied_layout(controller, lookup_context, formats, keys) # :nodoc:
-        implied = send(:_implied_layout_name)
-        prefixes = /\blayouts/.match?(implied) ? [] : ["layouts"]
+        implied = _implied_layout_name
+        prefixes = implied.include?("layouts") && /\blayouts/.match?(implied) ? [] : ["layouts"]
         lookup_context.find(implied, prefixes, false, keys, { formats: formats }) ||
           __super_layout(controller, lookup_context, formats, keys)
       end
 
       def __super_layout(controller, lookup_context, formats, keys) # :nodoc:
         sup = superclass
-        sup.respond_to?(:__resolve_layout) ? sup.__resolve_layout(controller, lookup_context, formats, keys) : nil
+        # (kept by the class, as its _prefixes are: asking took 0.6 us)
+        @__layout_above = sup.respond_to?(:__resolve_layout) if @__layout_above.nil?
+        @__layout_above ? sup.__resolve_layout(controller, lookup_context, formats, keys) : nil
       end
     end
   end
