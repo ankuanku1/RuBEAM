@@ -69,7 +69,7 @@ on computing. \*\* 26-43 requests timed out.
 
 The README's table is a newer run, on an Apple M1 Max, 2026-12-27, load average 4-8: medians of three rounds, its memory
 from the one round that went up to 256 connections. It's from before [a heap the VM can reuse](#a-heap-the-vm-can-reuse), which
-gave RuBEAM 6-9% more pages/s: two runs since, on a busy machine (load average 7-20), were too noisy to replace it.
+gave RuBEAM about 9% more pages/s: two runs since, on a busy machine (load average 7-20), were too noisy to replace it.
 
 - **Plain pages:** Puma and Falcon answer 1.15-1.35 times as many requests with 32 or 256 connections,
   and 1.9-2.5 times as many with one.
