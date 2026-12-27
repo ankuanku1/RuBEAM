@@ -677,6 +677,16 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `test/rails/lookup_templates.rb` changes the details, the view paths, the files and the caches between
   searches, against CRuby.
 
+- **Templates compiled as they're rendered, once.** A template that isn't compiled with the program (outside
+  the view directories, with declared locals, of another handler such as `builder`) was marked as compiled in
+  the request's own copy of it, so each request ran its handler (Erubi) again, only to find the method there.
+  The method's name and the declared locals are kept (`RuBEAM.Native.Memo`), by the template's text, handler
+  and locals, until a resolver's cache is cleared or a setting changes. A page of four lines,
+  alone: 500-526 → 79-84 µs; with a partial that declares its locals 519-535 → 98-100; from
+  `builder` 502-516 → 142-146 (three alternated rounds, load average 8-9; CRuby with YJIT 58, 68 and 78).
+  Not kept: `render inline:`, whose text can be anything, and a handler that is a lambda (`.ruby`).
+  `test/rails/views_kept.rb` changes the files, the handler and a setting between renders, against CRuby.
+
 ## Requests, events and logging
 
 - **Notifications without a Handle.** An action fires three events (`start_processing`,

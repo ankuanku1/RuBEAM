@@ -1,0 +1,18 @@
+1
+"no keywords accepted"
+:ok
+"no keywords accepted"
+[1, 0]
+[1, {"k" => 2}]
+[{k: 1}, 0]
+4
+"no keywords accepted"
+5
+"no keywords accepted"
+"no keywords accepted"
+4
+3
+"no keywords accepted"
+[[:req, :x], [:nokey]]
+[[:req, :v], [:nokey]]
+1

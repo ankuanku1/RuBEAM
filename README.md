@@ -77,18 +77,18 @@ unmodified. Gems with C extensions, such as Nokogiri, are [replaced by shims](do
 
 ## Speed
 
-A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple M1 Pro in December
+A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple M1 Max in December
 2026. Puma and Falcon run CRuby 4.0 with YJIT in 8 processes:
 
 | requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| a list of 10 posts, 32 connections | 10,100 | 12,200 | 13,700 |
-| one post, 32 connections | 11,400 | 14,300 | 15,600 |
-| the list, while 2 other requests compute | 8,400 | 10,400 | 11,100 |
-| the list, while 8 other requests compute | 6,300 | 3,900 | 3,900 |
-| memory after the load | 301 MB | 781 MB | 872 MB |
+| a list of 10 posts, 32 connections | 13,800 | 15,600 | 16,200 |
+| one post, 32 connections | 15,900 | 17,900 | 18,300 |
+| the list, while 2 other requests compute | 12,500 | 13,100 | 13,500 |
+| the list, while 8 other requests compute | 9,400 | 3,800 | 3,800 |
+| memory after the load | 230 MB | 820 MB | 954 MB |
 
-One request alone takes 2.3-2.6 times as long as on YJIT: 0.44 ms for the list, against 0.19.
+One request alone takes 2.0-2.7 times as long as on YJIT: 0.39 ms for the list, against 0.18.
 
 In small benchmarks, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
 collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and

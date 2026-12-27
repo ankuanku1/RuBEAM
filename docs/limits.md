@@ -31,7 +31,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - A record made in one thread can't be read in another (`undefined method 'fetch_value!' for nil`):
   its attributes stay in the process that made it. Pass its id.
 - A file whose first mention of an autoloaded class (`ActiveRecord::Base`) is inside a method it then
-  calls finds the class not loaded yet. Mention it at the top level first.
+  calls finds the class not loaded yet. Mention it at the top level first. A script that sets something on
+  one at the top level (`ActionView::Base.x = true`) after code that already used it can find it half
+  loaded (`undefined method 'each' for nil`): set it before, or in a method.
 - A model's attribute reader compiled from the schema cache is the class's own method:
   `Post.instance_method(:title).owner` is `Post`, not `Post::GeneratedAttributeMethods`.
 - A plain ActiveModel class (no table) doesn't get an attribute method it defines itself (an
