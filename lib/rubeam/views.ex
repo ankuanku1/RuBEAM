@@ -226,6 +226,11 @@ defmodule RuBEAM.Views do
     {mods, Enum.reverse(for(%{"type" => "symbol_node", "unescaped" => m} <- args, do: m)) ++ meths}
   end
 
+  # `helper_method :view_cache_dependencies if respond_to?(:helper_method)` (AbstractController::Caching)
+  defp helper_call(%{"type" => "if_node", "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "respond_to?",
+                     "arguments" => %{"arguments" => [%{"unescaped" => m}]}}, "statements" => %{"body" => stmts}}, acc) when m in ["helper_method", "helper"],
+       do: Enum.reduce(stmts, acc, &helper_call/2)
+
   defp helper_call(_, acc), do: acc
 
   # --- ERB to Ruby, as Erubi (with ActionView's handler) --------------------

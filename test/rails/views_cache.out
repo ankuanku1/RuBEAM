@@ -1,0 +1,92 @@
+show id=1: 200, drew [1]
+<h1>One</h1>
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+<footer>never cached</footer>
+show id=1: 200, drew []
+<h1>One</h1>
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+<footer>never cached</footer>
+show id=1&changed=1&title=new: 200, drew []
+<h1>One</h1>
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+<footer>never cached</footer>
+show id=1&changed=1&title=new&v=2: 200, drew [1]
+<h1>One</h1>
+  <p id="item_1">
+    <b>new</b>
+</p>
+<footer>never cached</footer>
+index : 200, drew [2, 3]
+<ul>
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+  <p id="item_2">
+    <b>two</b>
+</p>
+  <p id="item_3">
+    <b>three</b>
+</p></ul>
+index : 200, drew []
+<ul>
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+  <p id="item_2">
+    <b>two</b>
+</p>
+  <p id="item_3">
+    <b>three</b>
+</p></ul>
+index changed=2&title=second&v=2: 200, drew [2]
+<ul>
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+  <p id="item_2">
+    <b>second</b>
+</p>
+  <p id="item_3">
+    <b>three</b>
+</p></ul>
+keyed : 200, drew []
+
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+  <p id="item_2">
+    <b>two</b>
+</p>
+  <p id="item_3">
+    <b>three</b>
+</p>
+keyed : 200, drew []
+
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+  <p id="item_2">
+    <b>two</b>
+</p>
+  <p id="item_3">
+    <b>three</b>
+</p>
+keyed changed=3&title=third&v=3: 200, drew [3]
+
+  <p id="item_1">
+    <b>one &lt;b&gt;</b>
+</p>
+  <p id="item_2">
+    <b>two</b>
+</p>
+  <p id="item_3">
+    <b>third</b>
+</p>
+fragment : 200, drew []
+[false, "x", "x", true, true, nil]

@@ -273,7 +273,7 @@ defmodule RuBEAM.Desugar do
       when recv != nil do
     if pn["optionals"] in [nil, []] and pn["rest"] == nil and pn["posts"] in [nil, []] do
       l = n["line"]
-      acc_read = %{"type" => "local_variable_read_node", "name" => acc, "line" => l}
+      acc_read = memo_parts(blk["body"], acc, %{"type" => "local_variable_read_node", "name" => acc, "line" => l}, l)
       body = next_with(blk["body"], acc_read)
       body_stmts = case body do
         nil -> []
@@ -998,7 +998,33 @@ defmodule RuBEAM.Desugar do
   defp alias_reads(list, r, ts) when is_list(list), do: Enum.map(list, &alias_reads(&1, r, ts))
   defp alias_reads(other, _r, _ts), do: other
 
+  # `each_with_object([{}, []]) { |x, (hash, keys)| … }`: the memo, put together again
+  # from its parts (the parser made it a parameter of its own, split first in the block)
+  defp memo_parts(%{"body" => stmts}, acc, read, l) do
+    targets = fn lefts -> Enum.all?(lefts, &(&1["type"] == "local_variable_target_node")) end
+
+    Enum.find_value(Enum.take(stmts, 2), read, fn
+      %{"type" => "multi_write_node", "lefts" => lefts, "rest" => nil, "rights" => [], "value" => %{"name" => ^acc}} ->
+        if targets.(lefts) do
+          call = fn r, name, n -> %{"type" => "call_node", "name" => name, "receiver" => r, "block" => nil, "line" => l,
+                                    "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [n]}} end
+          parts = %{"type" => "array_node", "line" => l, "elements" => Enum.map(lefts, &%{"type" => "local_variable_read_node", "name" => &1["name"], "line" => l})}
+          call.(parts, "+", call.(read, "drop", %{"type" => "integer_node", "value" => length(lefts), "line" => l}))
+        end
+
+      _ -> nil
+    end)
+  end
+
+  defp memo_parts(_, _, read, _), do: read
+
   # `next` belonging to this block (not to a nested block or loop) -> `next acc`
+  # (`next acc << x`: done, for what it does to acc)
+  defp next_with(%{"type" => "next_node", "arguments" => %{"arguments" => [%{"type" => "call_node", "line" => l} = v]}} = n, acc) do
+    stmts = [next_with(v, acc), next_with(%{n | "arguments" => nil}, acc)]
+    %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}}
+  end
+
   defp next_with(%{"type" => "next_node"} = n, acc),
     do: %{n | "arguments" => %{"type" => "arguments_node", "line" => n["line"], "arguments" => [acc]}} |> Map.put_new("line", acc["line"])
 

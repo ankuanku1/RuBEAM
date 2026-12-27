@@ -25,20 +25,31 @@ defmodule RuBEAM.Compiler.SharedObjects do
   def run(stmts) do
     classes = for %{"type" => "class_node", "name" => c} <- stmts, into: MapSet.new(), do: c
 
-    locked =
+    sups = for %{"type" => "class_node", "name" => c, "superclass" => %{} = s} <- stmts, name = made_of(s, [c], classes), into: %{}, do: {c, name}
+
+    own_lock =
       for %{"type" => "class_node", "name" => c, "body" => %{"body" => body}} when is_list(body) <- stmts,
           Enum.any?(body, &makes_lock?/1),
           into: MapSet.new(),
           do: c
 
+    # (`RuBEAM::Shared`: every object of the class)
+    always = for %{"type" => "class_node", "name" => c} = n <- stmts, "RuBEAM::Shared" in (n["__includes"] || []), do: c
+
     kept =
       for %{"type" => "constant_write_node", "name" => name, "value" => v} = w <- stmts,
-          c = made(v, w["__lex"], classes), c != nil, MapSet.member?(locked, c), into: %{}, do: {name, c}
+          c = made(v, w["__lex"], classes), c != nil, Enum.any?(line(c, sups), &MapSet.member?(own_lock, &1)), into: %{}, do: {name, c}
 
-    if kept == %{}, do: stmts, else: mark(stmts, kept, MapSet.new(Map.values(kept)))
+    shared = for c <- always ++ Map.values(kept), into: MapSet.new(), do: c
+    # (a lock a superclass makes, too)
+    locks = for c <- shared, a <- line(c, sups), into: MapSet.new(), do: a
+
+    if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, kept, shared, locks)
   end
 
   defp makes_lock?(%{"type" => "def_node", "receiver" => nil, "name" => "initialize", "body" => body}), do: lock_ivar?(body)
+  # (one that a prepended module's comes before)
+  defp makes_lock?(%{"type" => "def_node", "name" => "__prepended_initialize" <> _, "body" => body}), do: lock_ivar?(body)
   defp makes_lock?(_), do: false
 
   defp lock_ivar?(%{"type" => "instance_variable_write_node", "value" => v}), do: lock_new(v) != nil
@@ -59,7 +70,14 @@ defmodule RuBEAM.Compiler.SharedObjects do
   defp made(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "self_node"}} = n, lex, classes),
     do: made(%{n | "receiver" => nil}, lex, classes)
 
-  defp made(%{"type" => "call_node", "name" => "new", "receiver" => %{} = r}, lex, classes) do
+  defp made(%{"type" => "call_node", "name" => "new", "receiver" => %{} = r}, lex, classes), do: made_of(r, lex, classes)
+  defp made(_, _, _), do: nil
+
+  # a class and its superclasses
+  defp line(nil, _), do: []
+  defp line(c, sups), do: [c | line(sups[c], Map.delete(sups, c))]
+
+  defp made_of(r, lex, classes) do
     case Namespaces.path_name(r) do
       nil -> nil
       "::" <> name -> if MapSet.member?(classes, name), do: name
@@ -67,17 +85,14 @@ defmodule RuBEAM.Compiler.SharedObjects do
     end
   end
 
-  defp made(_, _, _), do: nil
-
-  defp mark(stmts, kept, shared) do
+  defp mark(stmts, kept, shared, locks) do
     Enum.map(stmts, fn
       %{"type" => "constant_write_node", "name" => name} = w when is_map_key(kept, name) ->
         Map.put(w, "value", Map.put(w["value"], "__shared", kept[name]))
 
       %{"type" => "class_node", "name" => c, "body" => %{"body" => body} = b} = n when is_list(body) ->
-        if MapSet.member?(shared, c),
-          do: Map.merge(n, %{"body" => %{b | "body" => locks(body)}, "__includes" => Enum.uniq(["RuBEAM::Holder" | n["__includes"] || []])}),
-          else: n
+        n = if MapSet.member?(locks, c), do: %{n | "body" => %{b | "body" => locks(body)}}, else: n
+        if MapSet.member?(shared, c), do: Map.put(n, "__includes", Enum.uniq(["RuBEAM::Holder" | n["__includes"] || []])), else: n
 
       st ->
         st

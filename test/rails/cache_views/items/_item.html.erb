@@ -1,0 +1,7 @@
+<%# (a comment first, as Campfire's) %>
+
+<% cache [item, "v1"] do %>
+  <%= tag.p(id: "item_#{item.id}") do %>
+    <b><%= drawn(item) %></b>
+  <% end %>
+<% end %>

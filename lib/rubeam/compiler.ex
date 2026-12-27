@@ -1529,6 +1529,9 @@ defmodule RuBEAM.Compiler do
     new_obj =
       cond do
         base -> quote(do: RT.value_obj(%RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__}, unquote(base)))
+        Enum.any?(chain(ctx, info.name), &("RuBEAM::Shared" in &1.includes)) ->
+          quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new_shared()})
+
         RuBEAM.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new_of(unquote(info.name))})
         true -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__})
       end
@@ -5542,7 +5545,8 @@ defmodule RuBEAM.Compiler do
   # self's writer is its class's (or, in a module, whatever includes it has)
   # a class's: some other class's accessor says nothing of it, and write_through
   # finds its writer, or the variable behind its reader
-  defp own_attr_setter?(%{kind: :class}, rr, _attr) when rr == nil or :erlang.map_get("type", rr) == "self_node", do: false
+  # (nor of a method of the program's own top level, which has no accessors)
+  defp own_attr_setter?(%{kind: kind}, rr, _attr) when kind in [:class, :main] and (rr == nil or :erlang.map_get("type", rr) == "self_node"), do: false
 
   defp own_attr_setter?(ctx, rr, attr) do
     if (rr == nil or rr["type"] == "self_node") and ctx.kind == :instance and is_map_key(ctx.classes, ctx.class) do

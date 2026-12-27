@@ -28,7 +28,7 @@ defmodule RuBEAM.Native do
               "Holder" => RuBEAM.Holder, "View" => RuBEAM.Native.View, "SharedMap" => RuBEAM.Native.SharedMap,
               "Memo" => RuBEAM.Native.Memo, "Shape" => RuBEAM.Native.Shape, "Arel" => RuBEAM.Native.Arel, "Record" => RuBEAM.Native.Record,
               "I18nFallbacks" => RuBEAM.Native.I18nFallbacks, "ExecutionState" => RuBEAM.Native.ExecutionState,
-               "LogFile" => RuBEAM.Native.LogFile, "Lock" => RuBEAM.Native.Lock, "Notify" => RuBEAM.Native.Notify,
+               "LogFile" => RuBEAM.Native.LogFile, "Lock" => RuBEAM.Native.Lock, "SharedTable" => RuBEAM.Native.SharedTable, "Notify" => RuBEAM.Native.Notify,
               "Cable" => RuBEAM.Native.Cable, "Tcp" => RuBEAM.Native.Tcp}
 
   @shim_dir Path.expand("../../shims", __DIR__)

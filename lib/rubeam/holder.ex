@@ -43,19 +43,19 @@ defmodule RuBEAM.Holder do
 
   @doc "new/0, for a class whose objects may be shared"
   def new_of(class) do
-    if PD.get(:rubeam_sharing) == class do
-      PD.delete(:rubeam_sharing)
-      RuBEAM.Native.SharedMap.start_table(@shared)
-      %{__holder__: {:shared, make_ref()}}
-    else
-      new()
-    end
+    if PD.get(:rubeam_sharing) == class, do: (PD.delete(:rubeam_sharing); new_shared()), else: new()
+  end
+
+  @doc "new/0, for a class that includes RuBEAM::Shared"
+  def new_shared do
+    RuBEAM.Native.SharedMap.start_table(@shared)
+    %{__holder__: {:shared, make_ref()}}
   end
 
   # what another process is to read: maps and holders of this one with it
-  defp share_out(v) when is_binary(v) or is_number(v) or is_atom(v), do: v
+  def share_out(v) when is_binary(v) or is_number(v) or is_atom(v), do: v
 
-  defp share_out(v) do
+  def share_out(v) do
     RuBEAM.Native.SharedMap.share(v)
 
     for {id, _} <- collect(v, %{}), st = PD.get({:rubeam_holder, id}), st != nil do
