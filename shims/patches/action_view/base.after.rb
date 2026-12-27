@@ -63,7 +63,9 @@ module ActionView
   class Base
     class << self
       def default_formats
-        @default_formats || (::Mime.symbols if defined?(::Mime))
+        # (set to nil, it's nil, as in Rails)
+        return @default_formats if defined?(@default_formats)
+        ::Mime.symbols if defined?(::Mime)
       end
     end
   end
