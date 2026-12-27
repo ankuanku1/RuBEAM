@@ -977,8 +977,19 @@ The dictionary's part of an access, in ns (load average 2-4):
 `:erlang.unique_integer` as it comes is no good for this: its values are 32 apart and the dictionary's buckets go
 by the low bits, so with 10,000 holders a read took 78 ns. The bits that never change go to the top.
 
-A page request makes about 350 reads and 100 writes. In µs a request, five a thread, five alternated rounds, load
-average 3-5 (more than those counts explain: the key was also made, and collected, at each access):
+A page request makes about 350 reads and 100 writes. Behind the server, with the core methods above, 32 connections,
+five alternated rounds, load average 3-11: about 3% less CPU for `/posts` (less in every round, by 13-23 µs) and 2%
+for `/posts/3` (4-16 µs), whose requests/s are the same within the noise:
+
+| | Before | After |
+|---|---:|---:|
+| `/posts`, CPU a request, µs | 523-545 | 504-530 |
+| `/posts`, requests/s | 15,493-15,781 | 15,724-16,413 |
+| `/posts/3`, CPU a request, µs | 460-473 | 444-469 |
+| `/posts/3`, requests/s | 16,793-18,088 | 15,980-18,460 |
+
+Five requests in one process gain more, as that process collects garbage, which the old keys were part of, where a
+request of the server ends before it has to. In µs a request, five alternated rounds, load average 3-5:
 
 | | Before | Core methods first | Integer keys too |
 |---|---:|---:|---:|
