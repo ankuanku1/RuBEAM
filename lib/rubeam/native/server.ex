@@ -49,18 +49,24 @@ defmodule RuBEAM.Native.Server do
 
     cable = Cable.start()
 
+    # the app has booted: core classes close (Runtime.boot_done), before the port
+    # opens: the first request may come at once
+    RuBEAM.Runtime.boot_done()
+
     server =
       case start(bandit) do
-        {:ok, pid} -> pid
-        {:error, why} -> RubyError.raise!("Errno::EADDRINUSE", "#{listen_error(why)} - bind(2) for #{host}:#{port}")
+        {:ok, pid} ->
+          pid
+
+        {:error, why} ->
+          RuBEAM.Runtime.boot_undone()
+          RubyError.raise!("Errno::EADDRINUSE", "#{listen_error(why)} - bind(2) for #{host}:#{port}")
       end
 
     {:ok, {_, actual}} = ThousandIsland.listener_info(server)
     if opts["quiet"] != true, do: IO.puts(:stderr, "RuBEAM listening on http://#{host}:#{actual}")
 
     RuBEAM.Timing.memory("serving")
-    # the app has booted: core classes close (Runtime.boot_done)
-    RuBEAM.Runtime.boot_done()
     # (now: a server is mostly stopped by a signal, which nothing runs after)
     if main = :persistent_term.get(:rubeam_cached_main, nil), do: (RuBEAM.Cache.store_evals(main); RuBEAM.Cache.store_served(main))
 
