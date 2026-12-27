@@ -35,8 +35,8 @@ interpreter runs too, or one with a test of its own, is named (in `test/rubeam_t
 fixing a core method, `UPDATE=1` takes what passes now off the lists in `test/spec/known/`: read the
 diff, nothing should be added to them (a line may change its kind). `OUT=<dir>` leaves each example's result and message.
 
-What to run, and when (all the Rails scripts take 10-18 minutes compiled cold on a busy laptop, about
-4 after a change to RuBEAM that leaves most generated code as it was; CI runs them in 8
+What to run, and when (all 84 Rails scripts take 23 minutes compiled cold on a laptop, under half of that
+after a change to RuBEAM that leaves most generated code as it was, and 46 s from the cache; CI runs them in 8
 parallel jobs, split by the times in `test/rails/seconds.txt`: on `main` compiled cold, 15-28 minutes a job; on a
 pull request with the classes that are as they were taken from main's last run):
 
@@ -49,6 +49,10 @@ Rails scripts need `-I` flags for each Rails library;
 `test/rails/run.sh` shows them. In zsh, a variable holding several flags is split with `$=I`.
 Give long runs `</dev/null` so nothing waits on stdin. Set
 `ERL_CRASH_DUMP=/tmp/erl_crash.dump` so crash dumps don't land in the repository.
+
+`run.sh` compiles with `RUBEAM_QUICK_COMPILE=1`, without the passes of the Erlang compiler that only make code
+faster: half the CPU time. CI compiles as programs ship; `RUBEAM_QUICK_COMPILE=0` does here. Never time a
+quick-compiled program. The scripts have a cache of their own, `~/.cache/rubeam-rails` (1.5 GB a build).
 
 Compiled programs are cached in `~/.cache/rubeam` (`RUBEAM_CACHE_DIR`), keyed by the entry file, the load path
 and RuBEAM's own build; changed sources are noticed. A new build takes the classes whose generated
