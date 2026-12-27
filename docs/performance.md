@@ -135,8 +135,8 @@ a load of `/posts` with 32 clients for 8 s (load average 4-12):
 
 Before freed memory went back to the system (above), it saved more: 517-592 MB when ready without it, 398-406 with.
 
-**`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (50,000 words, 400 KB,
-unless set). A request's process grows to what the request needs, and each request running at the time
+**`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (46,000 words, 371 KB,
+unless set; [why](#a-heap-the-vm-can-reuse)). A request's process grows to what the request needs, and each request running at the time
 holds its own, so the server's peak grows with how many run at once. `/posts`, 4 s a load, four rounds in
 swapped order, OTP 29 (load average 3-10):
 
@@ -150,6 +150,24 @@ swapped order, OTP 29 (load average 3-10):
 100,000 is no better: 273-276 MB after the load. A bare response costs the same with 32 clients, and up
 to 2% of its requests/s with 256 (77,461-79,549 against 79,941-81,011). In an earlier measurement 2,000
 words took less memory than 20,000 and gave 10-15% fewer requests/s.
+
+<a id="a-heap-the-vm-can-reuse"></a>**A heap the VM can reuse.** The VM rounds a heap up to one of its own sizes: 50,000 words were 75,113, 601 KB.
+A block over 512 KB (`erts_alloc`'s `sbct`) gets memory of its own from the system, fresh for each request, and
+gives it back at the end. 46,000 words are 46,422, 371 KB, which stays with the VM. `/posts` allocates
+about 350 KB and `/posts/3` 250, so both finish in it without a collection, `/posts` only just. Four alternated rounds, 2 s a load, load average 5-12:
+
+| | 50,000 words | 46,000 words |
+|---|---:|---:|
+| `/posts`, 32 connections, requests/s | 8,348-10,360 | 11,103-11,278 |
+| `/posts/3`, 32 connections, requests/s | 9,774-11,186 | 12,034-12,196 |
+| `/posts`, 256 connections, requests/s | 8,840-10,114 | 10,571-11,136 |
+| `/posts`, 32 connections, CPU a request, µs | 635-642 | 575-589 |
+| `/compute`, 32 connections (its heap is learned, below) | 4,400-4,525 | 4,402-4,470 |
+| peak memory, `/posts`, 256 connections, MB | 261-266 | 303-313 |
+
+Tried with it, and no better: 28,690 words (one collection a request) and 17,731 (two); all blocks up to 4 MB kept by the VM
+(`+MHsbct 4096`); the request in the connection's own process, collected after each one or after every five. 600 KB more
+of garbage a request costs 100-130 µs of CPU.
 
 **A route's heap, learned.** A request that outgrows its heap collects, copying what it holds, once
 or several times. The server keeps what each request used by the shape of its path (`/posts/3` and

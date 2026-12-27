@@ -119,6 +119,7 @@ defmodule RuBEAM.Timing do
             cond do
               System.get_env("RUBEAM_PROFILE_SITES") -> count_sites()
               System.get_env("RUBEAM_PROFILE_CALLERS") -> count_callers()
+              System.get_env("RUBEAM_PROFILE_MEMORY") -> count_memory()
               System.get_env("RUBEAM_PROFILE_CALLS") -> count_calls()
               true -> trace(pid)
             end
@@ -145,6 +146,16 @@ defmodule RuBEAM.Timing do
   defp count_calls do
     Process.put(:traced, :calls)
     for m <- counted(), do: :erlang.trace_pattern({m, :_, :_}, true, [:call_time])
+    :erlang.trace(:all, true, [:call])
+  end
+
+  # RUBEAM_PROFILE_MEMORY=1: the words each function allocated on its
+  # process's heap (what it calls in modules not counted here is its own:
+  # Enum, maps, lists). Exact, whatever else the machine does.
+  defp count_memory do
+    Process.put(:traced, :memory)
+    # (not Process: the sampler's own calls, to look at every process)
+    for m <- counted() -- [Process], do: :erlang.trace_pattern({m, :_, :_}, true, [:call_memory])
     :erlang.trace(:all, true, [:call])
   end
 
@@ -272,6 +283,23 @@ defmodule RuBEAM.Timing do
       for {{m, f, a}, n, us} <- rows |> Enum.sort_by(&-elem(&1, i)) |> Enum.take(70),
           do: IO.puts(:stderr, "  #{n}  #{us}  #{Float.round(100 * us / max(total, 1), 1)}%  #{m |> inspect() |> String.replace(~r/^RuBEAM\.Prog\.\w+\./, "")}.#{f}/#{a}")
     end
+  end
+
+  defp report_traced(:memory) do
+    :erlang.trace(:all, false, [:call])
+
+    rows =
+      for m <- counted(), {f, a} <- Enum.uniq(m.module_info(:functions) ++ m.module_info(:exports)),
+          {:call_memory, [_ | _] = l} <- [:erlang.trace_info({m, f, a}, :call_memory)],
+          do: {{m, f, a}, Enum.sum(for {_, n, _} <- l, do: n), Enum.sum(for {_, _, w} <- l, do: w)}
+
+    if d = System.get_env("RUBEAM_PROFILE_DUMP"), do: File.write!(d, :erlang.term_to_binary(rows))
+    runs = max(rows |> Enum.filter(&match?({{RuBEAM.Native.Thread, :start, 2}, _, _}, &1)) |> Enum.map(&elem(&1, 1)) |> Enum.sum(), 1)
+    total = rows |> Enum.map(&elem(&1, 2)) |> Enum.sum()
+    IO.puts(:stderr, "[memory] #{div(total, runs)} words a run (#{div(total * 8, runs * 1024)} KB), #{runs} runs; by function: words a run, calls a run, words a call")
+
+    for {{m, f, a}, n, w} <- rows |> Enum.sort_by(&(-elem(&1, 2))) |> Enum.take(90),
+        do: IO.puts(:stderr, "  #{div(w, runs)}  #{Float.round(n / runs, 1)}  #{Float.round(w / max(n, 1), 1)}  #{m |> inspect() |> String.replace(~r/^RuBEAM\.Prog\.\w+\./, "")}.#{f}/#{a}")
   end
 
   defp report_traced(nil), do: :ok
