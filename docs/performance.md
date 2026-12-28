@@ -974,10 +974,45 @@ fifth of it (`MethodCache.method` 112-117 → 94 ns, timed alone). `/posts` make
 - **A compiled block answers its parameter list**, so `Proc#arity` and `#parameters` work and Rails
   gives a `subscribe { |event| }` block the Event.
 
-**What objects with identity cost.** Holders keep their state in the process dictionary. A read is
-~31 ns (`Holder.miss` reads the dictionary itself; inlining the whole read saved 1 ns more and made
-the code 1.6% bigger). A write is 37-46 ns when it puts back what was there and 88-101 ns when it
-changes something (10-31 ivars). A page request makes about 350 reads and 100 writes: about 20 µs.
+- **The busiest core methods** go ahead of the runtime's look for a method of the program's:
+  `String#to_s` and `empty?`, `Symbol#to_s`, `name` and `to_sym`, `Hash#[]` and `[]=`, `Array#first`,
+  all sealed. It's about 20 ns a call, 1-2% of a page at most (second table below).
+
+**What objects with identity cost.** Holders keep their state in the process dictionary, under an integer
+(`Holder.new_id`): the VM finds an integer there without hashing it. It was `{:rubeam_holder, ref}`.
+The dictionary's part of an access, in ns (load average 2-4):
+
+| Holders in the process | Read before | after | Write before | after |
+|---:|---:|---:|---:|---:|
+| 40 | 37 | 8 | 44 | 10 |
+| 1,000 | 45 | 9 | 48 | 12 |
+| 10,000 | 56 | 13 | 61 | 14 |
+
+`:erlang.unique_integer` as it comes is no good for this: its values are 32 apart and the dictionary's buckets go
+by the low bits, so with 10,000 holders a read took 78 ns. The bits that never change go to the top.
+
+A page request makes about 350 reads and 100 writes. Behind the server, with the core methods above, 32 connections,
+five alternated rounds, load average 3-11: about 3% less CPU for `/posts` (less in every round, by 13-23 µs) and 2%
+for `/posts/3` (4-16 µs), whose requests/s are the same within the noise:
+
+| | Before | After |
+|---|---:|---:|
+| `/posts`, CPU a request, µs | 523-545 | 504-530 |
+| `/posts`, requests/s | 15,493-15,781 | 15,724-16,413 |
+| `/posts/3`, CPU a request, µs | 460-473 | 444-469 |
+| `/posts/3`, requests/s | 16,793-18,088 | 15,980-18,460 |
+
+Five requests in one process gain more, as that process collects garbage, which the old keys were part of, where a
+request of the server ends before it has to. In µs a request, five alternated rounds, load average 3-5:
+
+| | Before | Core methods first | Integer keys too |
+|---|---:|---:|---:|
+| `/posts` | 463-472 | 456-465 | 430-438 |
+| `/posts/3` | 302-314 | 300-310 | 287-297 |
+| `render plain:` from a controller | 124-126 | 122-123 | 113-117 |
+
+A changing write also copies the state's map. (`Holder.miss` reads the dictionary itself; inlining the whole read
+saved 1 ns more and made the code 1.6% bigger.)
 The VM's own `:erlang.get`/`put` replace Elixir's `Process` wrappers everywhere (`RuBEAM.PD`): 10%
 fewer reductions, no change in time.
 
@@ -1179,7 +1214,8 @@ Measured and not worth doing (December 2026, load average 2–4):
   ~2 µs of a request. The VM already keeps a map of up to 32 keys as an array, with its keys shared by
   its copies: a read takes 2.5-8 ns, from a tuple ~1, and a write 9 ns in both. `/posts` makes 257
   reads and 51 writes of ivars kept in the object, `/posts/3` 237 and 36 (counted in compiled code). The
-  other 255 and 223 reads are holders', ~37 ns each, nearly all of it the process dictionary, which slots leave as it is.
+  other 255 and 223 reads are holders', where the process dictionary was the cost: integer keys there were
+  worth doing (Calls and method lookup).
   (Time such loops with a large `min_heap_size`: in a small heap a map update seemed to take 45-130 ns,
   all but 9 of it garbage collections.)
 - **Short lists kept as lists** in vector locals (lists of 8 or fewer elements): no gain.
