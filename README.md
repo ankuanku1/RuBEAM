@@ -197,8 +197,8 @@ other requests compute" row above. Like Falcon, it can keep many requests waitin
 ## What's next
 
 The rest of what Campfire needs from Active Job, Active Storage, Action Text and Action Cable. From
-[Not yet](docs/limits.md): `case/in` pattern matching, streaming Rack bodies, and compiled `.beam` files
-written ahead of time, to cut the first start.
+[Not yet](docs/limits.md): `case/in` pattern matching, `def` inside a block, Enumerators with `next`,
+Fibers and `Timeout.timeout`.
 
 ## Contributing
 
