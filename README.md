@@ -1,16 +1,14 @@
-# RuBEAM
+# RuBEAM: Ruby on BEAM
 
 [![CI](https://github.com/sampokuokkanen/RuBEAM/actions/workflows/ci.yml/badge.svg)](https://github.com/sampokuokkanen/RuBEAM/actions/workflows/ci.yml)
 
 RuBEAM runs Ruby on the BEAM, the virtual machine Erlang and Elixir run on. The goal is to run Rails
-master as fast as possible, without editing its source. Compared with CRuby (the standard Ruby), a Rails
-app on RuBEAM uses under a third of the memory, and keeps serving pages while other requests are busy
-computing. A single request takes about 2.5 times as long.
+master as fast as possible. Compared with CRuby (the standard Ruby), a Rails app on RuBEAM uses less
+memory and keeps serving pages while other requests are busy computing.
 
 RuBEAM is tested on a real app, [Campfire](https://github.com/basecamp/once-campfire), 37signals'
-open-source chat app. It compiles all 640 of Campfire's files and serves pages from it; a cached page
-takes 5.4 ms, against 0.9 ms on CRuby. The parts of Active Job, Active Storage, Action Text and Action
-Cable that Campfire needs are being added one by one.
+open-source chat app: it compiles Campfire and serves pages from it. The parts of Active Job, Active
+Storage, Action Text and Action Cable that Campfire needs are being added one by one.
 
 Experimental: started in December 2026, not ready for production.
 
@@ -33,9 +31,8 @@ b << 2
 p a   # => [1]   (CRuby: [1, 2])
 ```
 
-Most code doesn't notice. A change made through a variable stays in that variable, so `h[k] = v`,
-`s.upcase!`, methods that set `@ivars` and methods that change their arguments work as they do in
-CRuby. [What changes in your code](#what-changes-in-your-code) has the exceptions.
+A change goes back to the variable it was made through, so `h[k] = v`, `s.upcase!` and methods that set
+`@ivars` work as in CRuby. [What changes in your code](#what-changes-in-your-code) has the exceptions.
 
 Because nothing is shared unless a class asks to be, requests can't interfere with each other, and your
 own code can run work in parallel the same way. `pmap` and `spawn` run blocks in separate processes:
@@ -54,40 +51,10 @@ The same rule also lets the compiler produce faster code: [How the compiler work
 ## Quick start
 
 RuBEAM needs Elixir master (built from source; Homebrew's Elixir release can't build it) on Erlang/OTP 29,
-and a C compiler for SQLite. Running Rails also needs a Rails checkout and the gems Rails depends on,
-installed with Ruby 3.3 or newer. [Setup](docs/setup.md) has the details.
+and a C compiler for SQLite. Running Rails also needs a Rails checkout and the gems Rails depends on.
+[Installing from a fresh clone](docs/install.md) has every step, and serves the benchmark app.
 
-<details>
-<summary>Every step, from a fresh clone (macOS)</summary>
-
-```sh
-brew install erlang                     # Erlang/OTP 29
-cd RuBEAM
-ELIXIR_COMMIT=$(grep -o 'ELIXIR_COMMIT: [0-9a-f]*' .github/workflows/ci.yml | cut -d' ' -f2)
-RAILS_COMMIT=$(grep -o 'RAILS_COMMIT: [0-9a-f]*' .github/workflows/ci.yml | cut -d' ' -f2)
-
-# Elixir master, at the commit CI uses
-git init -q ~/rubeam-vendor/elixir
-git -C ~/rubeam-vendor/elixir fetch -q --depth 1 https://github.com/elixir-lang/elixir $ELIXIR_COMMIT
-git -C ~/rubeam-vendor/elixir checkout -q FETCH_HEAD
-make -C ~/rubeam-vendor/elixir compile
-
-# Rails master, at the commit RuBEAM is tested against
-git init -q ~/rubeam-vendor/rails-master
-git -C ~/rubeam-vendor/rails-master fetch -q --depth 1 https://github.com/rails/rails $RAILS_COMMIT
-git -C ~/rubeam-vendor/rails-master checkout -q FETCH_HEAD
-
-# The gems Rails needs (Ruby 3.3 or newer)
-GEM_HOME=$HOME/rubeam-vendor/gems BUNDLE_GEMFILE=test/Gemfile bundle install
-
-# RuBEAM itself
-export PATH=$HOME/rubeam-vendor/elixir/bin:$PATH
-mix local.hex --force && mix deps.get && mix escript.build
-```
-
-</details>
-
-Then, with Elixir master on your `PATH`:
+Once it's built, with Elixir master on your `PATH`:
 
 ```sh
 ./rubeam examples/concurrency.rb
@@ -101,15 +68,6 @@ caught from another process: bad input
 ```
 
 `./rubeam --show-elixir bench/fib_typed.rb` prints the Elixir that RuBEAM generates for a Ruby file.
-
-The small Rails app the benchmarks use, on http://localhost:9292/posts:
-
-```sh
-export GEM_PATH=$HOME/rubeam-vendor/gems
-R=$HOME/rubeam-vendor/rails-master
-APP_DB=/tmp/posts.db ./rubeam -I $R/activesupport/lib -I $R/activemodel/lib -I $R/activerecord/lib \
-  -I $R/actionview/lib -I $R/actionpack/lib serve bench/rails/config.ru
-```
 
 The first run of a Rails app compiles for a few minutes. Later runs start from the cache
 (`~/.cache/rubeam`) in seconds.
@@ -146,28 +104,37 @@ it reports what didn't compile); `RUBEAM_VERBOSE=1` says why.
 
 ## Speed
 
-The benchmark app (routes, a controller, ERB, Active Record on SQLite) on an Apple M1 Pro,
-26 December 2026. Puma and Falcon, the usual Ruby web servers, run CRuby 4.0 with YJIT (CRuby's JIT
-compiler) in 8 processes.
+A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple M1 Max in December
+2026. Puma and Falcon run CRuby 4.0 with YJIT in 8 processes:
+
+| requests/s | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|
+| a list of 10 posts, 32 connections | 14,000 | 15,300 | 15,800 |
+| one post, 32 connections | 15,800 | 17,900 | 18,400 |
+| the list, while 2 other requests compute | 12,700 | 12,800 | 13,400 |
+| the list, while 8 other requests compute | 8,400 | 3,600 | 3,800 |
+| memory after the load | 256 MB | 841 MB | 1,021 MB |
+
+Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes, with Redis between them:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| memory after serving the benchmark | 253 MB | 838 MB | 1,014 MB |
-| requests/s for a list of 10 posts, while 8 other requests each compute for 200 ms | 7,284 | 4,019 | 3,710 |
-| requests/s for a list of 10 posts, 32 connections | 12,577 | 15,508 | 15,899 |
-| requests/s for one post, 32 connections | 13,835 | 17,874 | 18,516 |
+| messages/s delivered, broadcasts in a row | 523,000 | 130,000 | 118,000 |
+| one broadcast reaches everyone | 18 ms | 26 ms | 24 ms |
+| actions called and answered/s, 50 clients | 56,000 | 31,000 | 30,000 |
+| memory with 1,000 clients | 150 MB | 431 MB | 484 MB |
 
-One request on its own takes 2.3-2.6 times as long as on YJIT: 0.44 ms for the list, against 0.19. In
-small benchmarks, integer loops take 0.6 times YJIT's time, and objects, collections and strings 1.2-1.4
-times. [Performance](docs/performance.md) has every benchmark, its latencies, and what each optimization
-gained.
+One request alone takes 2.0-2.7 times as long as on YJIT: 0.39 ms for the list, against 0.18.
+
+In small benchmarks, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
+collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and
+what each optimization gained.
 
 ## Rails
 
-RuBEAM uses Rails master at a pinned commit, and never edits its source. Where Rails or a gem relies on
-something RuBEAM does differently, RuBEAM swaps in a changed copy of that file when the program loads:
-there are 278 of these in `shims/patches/`, each with a comment saying why. 86 scripts in `test/rails/`
-are checked against the output CRuby gives for them.
+RuBEAM uses Rails master at a pinned commit. Where Rails or a gem relies on something RuBEAM does
+differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 86 scripts in
+`test/rails/` are checked against the output CRuby gives for them.
 
 | Part | Works | Not yet |
 |---|---|---|
@@ -177,7 +144,7 @@ are checked against the output CRuby gives for them.
 | Active Job | the async (default), inline and test adapters, callbacks, `discard_on`, `rescue_from` | |
 | Active Storage | disk service, attachments | variants, previews |
 | Action Text | fragments | the rich text model is untested |
-| Action Cable | WebSockets, one BEAM process per connection | |
+| Action Cable | WebSockets, one BEAM process per connection; no Redis needed, on one server | |
 | Railties | `initialize!`, the middleware stack, the logger | |
 
 Gems with C extensions can't run as they are, so RuBEAM has replacements for them (Nokogiri, sqlite3,
@@ -222,17 +189,10 @@ Pure-Ruby gems usually load unmodified: Rack, Loofah, `mail`, `text` and `diff-l
 C extensions need a replacement written for RuBEAM, and the ones that exist are listed in
 [Rack, gems and native shims](docs/gems.md).
 
-**How is this different from JRuby or TruffleRuby?**
-JRuby and TruffleRuby aim to run Ruby exactly as CRuby does, on the JVM and on GraalVM, with objects that
-threads share. RuBEAM changes that one rule so Ruby fits the BEAM, where processes share nothing. Some
-Ruby code has to change as a result. In exchange, requests can't interfere with each other, and a server
-uses less memory than on CRuby. RuBEAM hasn't been measured against JRuby or TruffleRuby.
-
 **Why the BEAM?**
 Each request runs in its own process, with its own heap that is collected on its own. The VM switches
-between processes, so a request that computes for a long time doesn't hold up the rest. In the "while 8
-other requests compute" row above, RuBEAM's slowest 1% of pages took 14 ms, Falcon's 26 ms and Puma's
-819 ms. Like Falcon, it can keep many requests waiting on I/O at once.
+between processes, so a request that computes for a long time doesn't hold up the rest. That is the "while 8
+other requests compute" row above. Like Falcon, it can keep many requests waiting on I/O at once.
 
 ## What's next
 
@@ -259,6 +219,7 @@ RuBEAM's rules for strings and for core methods that can't be redefined follow
 
 ## More
 
+- [Installing from a fresh clone](docs/install.md)
 - [Setting up and testing](docs/setup.md)
 - [What Ruby means here](docs/semantics.md): the rules, mutation, strings, regexps
 - [How the compiler works](docs/compiler.md): types, modules, the cache, where things are
