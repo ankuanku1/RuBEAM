@@ -125,7 +125,8 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   Adding a new key copies the whole table.
 - **A call whose name may mutate** (the analysis goes by name: if any class's `size` mutates, every
   `x.size` might) returns `{value, receiver, inout args}`, and the caller stores the receiver back
-  (`RuBEAM.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). Where the receiver's type
+  (`RuBEAM.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). A holder's methods don't count: their writes aren't in
+  the value. Where the receiver's type
   is known (an ivar, an RBS-typed parameter, self, a constant), the call is checked by that type
   instead (`typed_read?`). It costs little: a core receiver of a name that mutates elsewhere takes
   about 12 ns more a call (`/posts` has ~140 such calls, ~2 µs), tuples between compiled methods a
