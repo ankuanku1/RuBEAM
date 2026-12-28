@@ -161,6 +161,8 @@ These can't work when nothing is shared. Each raises an error that says what to 
 
 A few differences don't raise yet, and are worth knowing before you port code:
 
+- A block changes its own copy of each element: after `points.each { |p| p.x += 1 }`, `points` is as it was.
+  Use `points.map! { |p| p.x += 1; p }`. Active Record's models are shared, so a change to one is kept.
 - Chained calls to a method that changes its object and returns `self`, such as
   `builder.add(1).add(2)`, leave `builder` with only the first change. Write them as separate statements.
 - Changing a record's attribute in place, `comment.body << "!"`, isn't seen by the record or saved.
