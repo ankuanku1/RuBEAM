@@ -325,14 +325,18 @@ defmodule RuBEAM.CacheTest do
     File.write!(Path.join(lib, "extra.rb"), "module Extra\n  def self.version = \"#{version}\"\nend\n")
   end
 
-  defp with_gems(dir, fun) do
+  # (`gemfile`: nil for a program without a Gemfile.lock, also in CI, which has one for all the tests)
+  defp with_gems(dir, gemfile, fun) do
     was = :persistent_term.get(:rubeam_gem_dirs, nil)
+    bundle = System.get_env("BUNDLE_GEMFILE")
     :persistent_term.put(:rubeam_gem_dirs, [Path.join(dir, "gemhome")])
+    if gemfile, do: System.put_env("BUNDLE_GEMFILE", gemfile), else: System.delete_env("BUNDLE_GEMFILE")
 
     try do
       fun.()
     after
       if was, do: :persistent_term.put(:rubeam_gem_dirs, was), else: :persistent_term.erase(:rubeam_gem_dirs)
+      if bundle, do: System.put_env("BUNDLE_GEMFILE", bundle), else: System.delete_env("BUNDLE_GEMFILE")
     end
   end
 
@@ -347,9 +351,9 @@ defmodule RuBEAM.CacheTest do
 
   test "a gem installed since, or a newer one, compiles the program again", %{dir: dir} do
     File.write!(Path.join(dir, "main.rb"), @optional)
-    key = RuBEAM.Cache.key({:file, Path.join(dir, "main.rb")}, [dir])
 
-    with_gems(dir, fn ->
+    with_gems(dir, nil, fn ->
+      key = RuBEAM.Cache.key({:file, Path.join(dir, "main.rb")}, [dir])
       assert fresh_run(dir) == "without\n"
       assert RuBEAM.Cache.ready?(key)
       install(dir, "1.0")
@@ -364,25 +368,18 @@ defmodule RuBEAM.CacheTest do
 
   test "with a Gemfile.lock, only a gem of the lock's that was missing does", %{dir: dir} do
     File.write!(Path.join(dir, "main.rb"), @optional)
-    lock = Path.join(dir, "Gemfile.lock")
     File.write!(Path.join(dir, "Gemfile"), "gem \"extra\"\n")
-    File.write!(lock, "GEM\n  remote: https://rubygems.org/\n  specs:\n    extra (1.0)\n\nDEPENDENCIES\n  extra\n")
-    was = System.get_env("BUNDLE_GEMFILE")
-    System.put_env("BUNDLE_GEMFILE", Path.join(dir, "Gemfile"))
+    File.write!(Path.join(dir, "Gemfile.lock"), "GEM\n  remote: https://rubygems.org/\n  specs:\n    extra (1.0)\n\nDEPENDENCIES\n  extra\n")
 
-    try do
-      with_gems(dir, fn ->
-        key = RuBEAM.Cache.key({:file, Path.join(dir, "main.rb")}, [dir])
-        assert fresh_run(dir) == "without\n"
-        install(dir, "1.0")
-        assert fresh_run(dir) == "1.0\n"
-        install(dir, "1.1")
-        assert RuBEAM.Cache.ready?(key)
-        assert fresh_run(dir) == "1.0\n"
-      end)
-    after
-      if was, do: System.put_env("BUNDLE_GEMFILE", was), else: System.delete_env("BUNDLE_GEMFILE")
-    end
+    with_gems(dir, Path.join(dir, "Gemfile"), fn ->
+      key = RuBEAM.Cache.key({:file, Path.join(dir, "main.rb")}, [dir])
+      assert fresh_run(dir) == "without\n"
+      install(dir, "1.0")
+      assert fresh_run(dir) == "1.0\n"
+      install(dir, "1.1")
+      assert RuBEAM.Cache.ready?(key)
+      assert fresh_run(dir) == "1.0\n"
+    end)
   end
 
   test "a cached run loads a class when it's first called", %{dir: dir} do
